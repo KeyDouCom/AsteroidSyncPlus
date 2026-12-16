@@ -1224,9 +1224,9 @@ fun SettingsScreen(
 
         ActionRow(
             title = "About AsteroidSync+",
-            subtitle = "v1.3.3 • ${settings.watchModel} • MTU ${runtime.negotiatedMtu}",
+            subtitle = "v1.3.4 • ${settings.watchModel} • MTU ${runtime.negotiatedMtu}",
             onClick = {
-                LinkRepository.showToast("${settings.watchModel} • AsteroidSync+ v1.3.3")
+                LinkRepository.showToast("${settings.watchModel} • AsteroidSync+ v1.3.4")
             }
         )
 

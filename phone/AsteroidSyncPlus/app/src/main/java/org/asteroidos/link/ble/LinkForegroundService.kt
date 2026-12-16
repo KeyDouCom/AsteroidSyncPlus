@@ -305,8 +305,8 @@ class LinkForegroundService : Service(), ConnectionObserver, LinkBleManager.Call
         }
         req.fail { _, status ->
             Log.w(TAG, "Connect failed (direct=$direct, status=$status)")
-            // Auto-clear stale Android GATT cache on common Android 12-15 reconnect errors
-            if (status == 133 || status == 8 || status == 19 || status == -1) {
+            // Auto-clear stale Android GATT cache on common Android 12-15 reconnect & service-mismatch errors
+            if (status == 133 || status == 8 || status == 19 || status == -1 || status == -2) {
                 bleManager.clearGattCache()
             }
             if (!userDisconnected) {
@@ -419,6 +419,9 @@ class LinkForegroundService : Service(), ConnectionObserver, LinkBleManager.Call
 
     override fun onDeviceFailedToConnect(device: BluetoothDevice, reason: Int) {
         Log.w(TAG, "onDeviceFailedToConnect reason=$reason")
+        if (reason == -2 || reason == 133 || reason == 8 || reason == 19) {
+            bleManager.clearGattCache()
+        }
         if (!userDisconnected) scheduleSmartReconnect()
     }
 

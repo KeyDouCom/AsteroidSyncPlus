@@ -59,6 +59,8 @@ class LinkBleManager(
         message.copyOfRange(offset, offset + len)
     }
 
+    override fun shouldClearCacheWhenDisconnected(): Boolean = true
+
     override fun getGattCallback(): BleManagerGattCallback = object : BleManagerGattCallback() {
 
         override fun isRequiredServiceSupported(gatt: BluetoothGatt): Boolean {
