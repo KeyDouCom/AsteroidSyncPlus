@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Categories=Applications;
+Exec=asteroid-phonelink
+Icon=ios-phone-portrait
+X-Asteroid-Center-Color=#2D1810
+X-Asteroid-Outer-Color=#09080A
+Name=Phone Link

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.AsteroidLink" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#09080A</item>
+        <item name="android:statusBarColor">#09080A</item>
+        <item name="android:navigationBarColor">#09080A</item>
+    </style>
+</resources>

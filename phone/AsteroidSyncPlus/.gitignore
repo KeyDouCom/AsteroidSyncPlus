@@ -1,0 +1,19 @@
+# Local SDK & signing secrets (NEVER commit!)
+local.properties
+keystore.properties
+*.jks
+*.keystore
+*.p12
+
+# Build outputs & Gradle/Kotlin caches
+build/
+app/build/
+.gradle/
+.kotlin/
+*.apk
+*.aab
+
+# IDE files
+.idea/
+*.iml
+.DS_Store

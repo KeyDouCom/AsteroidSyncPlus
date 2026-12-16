@@ -1,0 +1,12 @@
+[Unit]
+Description=Asteroid Link BLE Bridge Helper (Drop-in)
+After=bluetooth.service asteroid-btsyncd.service
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/asteroid-linkd
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target
