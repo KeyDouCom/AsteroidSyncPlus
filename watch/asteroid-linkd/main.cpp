@@ -8,6 +8,7 @@
 #include <QDBusPendingCall>
 #include <QDBusPendingCallWatcher>
 #include <QDBusReply>
+#include <QDBusServiceWatcher>
 #include <QDBusVariant>
 #include <QFile>
 #include <QHash>
@@ -183,6 +184,24 @@ public:
         tempTimer->start(60000);
         connect(m_rxAdaptor, &RxCharAdaptor::subscribed, this, [this]() {
             QTimer::singleShot(1200, this, &LinkBridgeDaemon::pushWatchTemp);
+        });
+
+        // Auto re-register GATT service if bluetoothd restarts or recovers
+        auto *bluezWatcher = new QDBusServiceWatcher(
+            QStringLiteral("org.bluez"),
+            QDBusConnection::systemBus(),
+            QDBusServiceWatcher::WatchForRegistration | QDBusServiceWatcher::WatchForUnregistration,
+            this);
+        connect(bluezWatcher, &QDBusServiceWatcher::serviceUnregistered, this, [this]() {
+            qInfo() << "[asteroid-linkd] BlueZ unregistered — clearing notify state";
+            m_rxAdaptor->StopNotify();
+        });
+        connect(bluezWatcher, &QDBusServiceWatcher::serviceRegistered, this, [this]() {
+            qInfo() << "[asteroid-linkd] BlueZ appeared — re-registering GATT service (0000a071)";
+            QTimer::singleShot(1500, this, [this]() {
+                registerWithBlueZ();
+                trustPairedDevices();
+            });
         });
     }
 
