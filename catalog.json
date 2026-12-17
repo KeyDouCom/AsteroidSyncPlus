@@ -1,0 +1,80 @@
+{
+  "schema_version": 1,
+  "items": [
+    {
+      "id": "asteroid-linkd",
+      "type": "plugin",
+      "category": "helpers",
+      "name": "BLE Bridge Helper",
+      "author": "KeyDouCom",
+      "license": "GPL-3.0",
+      "source_url": "https://github.com/KeyDouCom/AsteroidSyncPlus",
+      "version": "v1.3.4",
+      "size_kb": 538,
+      "requires_bridge": false,
+      "description": "Lightweight drop-in background service running strictly in user space (~/.local/bin). Unlocks BLE HTTP Data Proxy (watch Wi-Fi stays off all day), Remote Phone Input (passwords/API keys), and Phone Link with zero AsteroidOS system modifications.",
+      "changelog": "Auto re-registers the 0000a071 BLE Bridge GATT service whenever bluetoothd restarts on the watch.",
+      "screenshots": [],
+      "arch": {
+        "armv7l": {
+          "url": "https://github.com/KeyDouCom/AsteroidSyncPlus/releases/download/v1.3.4/asteroid-linkd-armv7.tar.gz",
+          "sha256": "e0c2c8d920ec68f135ee8da7fe8af6930a05811d8efdaec8ef30c3b09b261716"
+        }
+      },
+      "install": {
+        "check_path": "/home/ceres/.local/bin/asteroid-linkd",
+        "systemd_user_service": "asteroid-linkd.service",
+        "files": [
+          {
+            "src": "asteroid-linkd",
+            "dest": "/home/ceres/.local/bin/asteroid-linkd",
+            "chmod": "755"
+          },
+          {
+            "src": "asteroid-linkd.service",
+            "dest": "/home/ceres/.config/systemd/user/asteroid-linkd.service",
+            "chmod": "644"
+          }
+        ]
+      }
+    },
+    {
+      "id": "asteroid-phonelink",
+      "type": "app",
+      "category": "remotes",
+      "name": "Phone Link",
+      "author": "KeyDouCom",
+      "license": "GPL-3.0",
+      "source_url": "https://github.com/KeyDouCom/AsteroidSyncPlus",
+      "version": "v1.3.4",
+      "size_kb": 11,
+      "requires_bridge": true,
+      "description": "Official wrist companion for AsteroidSync+ in matching Solar Ember smoky-glass UI. View live phone battery %, tap to Ring or Stop Ringing your phone (even on silent), and toggle Phone Do Not Disturb.",
+      "changelog": "Tap Ring My Phone again to stop ringing; centered Solar Ember buttons.",
+      "screenshots": [
+        "https://raw.githubusercontent.com/KeyDouCom/AsteroidSyncPlus/main/docs/screenshots/phone-link-watch.png"
+      ],
+      "arch": {
+        "armv7l": {
+          "url": "https://github.com/KeyDouCom/AsteroidSyncPlus/releases/download/v1.3.4/asteroid-phonelink-armv7.tar.gz",
+          "sha256": "a86ab62df12130e1851a47e2b932ba0e35a875f9f26505cd2fabfe7b3aa8f1ea"
+        }
+      },
+      "install": {
+        "check_path": "/usr/bin/asteroid-phonelink",
+        "files": [
+          {
+            "src": "asteroid-phonelink",
+            "dest": "/usr/bin/asteroid-phonelink",
+            "chmod": "755"
+          },
+          {
+            "src": "asteroid-phonelink.desktop",
+            "dest": "/usr/share/applications/asteroid-phonelink.desktop",
+            "chmod": "644"
+          }
+        ]
+      }
+    }
+  ]
+}

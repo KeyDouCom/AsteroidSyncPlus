@@ -73,7 +73,11 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            BackHandler(enabled = currentScreen != LinkScreen.HOME && currentScreen != LinkScreen.ONBOARD) {
+            BackHandler(
+                enabled = currentScreen != LinkScreen.HOME &&
+                    currentScreen != LinkScreen.ONBOARD &&
+                    currentScreen != LinkScreen.STORE
+            ) {
                 currentScreen = LinkScreen.HOME
             }
 
@@ -142,6 +146,11 @@ class MainActivity : ComponentActivity() {
                             }
                         },
                         onNavigate = { currentScreen = it }
+                    )
+
+                    LinkScreen.STORE -> WatchStoreHostScreen(
+                        settings = settings,
+                        onExitToHome = { currentScreen = LinkScreen.HOME }
                     )
 
                     LinkScreen.NOTIFS -> NotificationsScreen(

@@ -45,8 +45,19 @@ data class LinkSettingsState(
     val weatherCity: String = "Auto GPS",
     val weatherLat: Float = 51.5074f,
     val weatherLon: Float = -0.1278f,
-    val autoReconnectOnBoot: Boolean = true
-)
+    val autoReconnectOnBoot: Boolean = true,
+    // Watch Store
+    val storeCatalogUrl: String = DEFAULT_STORE_CATALOG_URL,
+    val storeRefreshInterval: String = "daily", // "hourly" | "daily" | "manual"
+    val storeLastRefreshedMillis: Long = 0L,
+    val storeBackupIds: Set<String> = emptySet(),
+    val storeLastWifiIp: String = "192.168.0.47"
+) {
+    companion object {
+        const val DEFAULT_STORE_CATALOG_URL =
+            "https://raw.githubusercontent.com/KeyDouCom/AsteroidSyncPlus/main/catalog.json"
+    }
+}
 
 class LinkPreferences(context: Context) {
     private val prefs: SharedPreferences =
@@ -90,7 +101,13 @@ class LinkPreferences(context: Context) {
             weatherCity = prefs.getString("weather_city", "Auto GPS") ?: "Auto GPS",
             weatherLat = prefs.getFloat("weather_lat", 51.5074f),
             weatherLon = prefs.getFloat("weather_lon", -0.1278f),
-            autoReconnectOnBoot = prefs.getBoolean("auto_reconnect_boot", true)
+            autoReconnectOnBoot = prefs.getBoolean("auto_reconnect_boot", true),
+            storeCatalogUrl = prefs.getString("store_catalog_url", LinkSettingsState.DEFAULT_STORE_CATALOG_URL)
+                ?: LinkSettingsState.DEFAULT_STORE_CATALOG_URL,
+            storeRefreshInterval = prefs.getString("store_refresh_interval", "daily") ?: "daily",
+            storeLastRefreshedMillis = prefs.getLong("store_last_refreshed", 0L),
+            storeBackupIds = prefs.getStringSet("store_backup_ids", emptySet())?.toSet() ?: emptySet(),
+            storeLastWifiIp = prefs.getString("store_last_wifi_ip", "192.168.0.47") ?: "192.168.0.47"
         )
     }
 
@@ -125,6 +142,11 @@ class LinkPreferences(context: Context) {
             .putFloat("weather_lat", next.weatherLat)
             .putFloat("weather_lon", next.weatherLon)
             .putBoolean("auto_reconnect_boot", next.autoReconnectOnBoot)
+            .putString("store_catalog_url", next.storeCatalogUrl)
+            .putString("store_refresh_interval", next.storeRefreshInterval)
+            .putLong("store_last_refreshed", next.storeLastRefreshedMillis)
+            .putStringSet("store_backup_ids", next.storeBackupIds)
+            .putString("store_last_wifi_ip", next.storeLastWifiIp)
             .apply()
     }
 

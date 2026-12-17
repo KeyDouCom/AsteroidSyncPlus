@@ -21,8 +21,8 @@ android {
         applicationId = "org.asteroidos.link"
         minSdk = 26
         targetSdk = 35
-        versionCode = 8
-        versionName = "1.3.4"
+        versionCode = 9
+        versionName = "1.4.0"
     }
 
     signingConfigs {
@@ -78,4 +78,6 @@ dependencies {
     implementation("no.nordicsemi.android:ble:2.9.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+    implementation("com.github.mwiede:jsch:0.2.21")
+    implementation("io.coil-kt:coil-compose:2.7.0")
 }

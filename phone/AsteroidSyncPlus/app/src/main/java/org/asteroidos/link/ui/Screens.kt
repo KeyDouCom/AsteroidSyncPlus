@@ -25,6 +25,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -47,7 +48,7 @@ import java.util.Locale
 private const val WATCH_HELPER_GUIDE_URL = "https://github.com/KeyDouCom/AsteroidSyncPlus#installing-the-watch-helper"
 
 enum class LinkScreen {
-    ONBOARD, HOME, NOTIFS, BRIDGE, TOOLS, SETTINGS
+    ONBOARD, HOME, STORE, NOTIFS, BRIDGE, TOOLS, SETTINGS
 }
 
 @Composable
@@ -422,6 +423,50 @@ fun HomeScreen(
                 }
             }
             Icon(LucideIcons.ChevronRight, null, tint = Color.White.copy(alpha = 0.35f), modifier = Modifier.size(18.dp))
+        }
+
+        Spacer(Modifier.height(8.dp))
+
+        // Watch Store Pill (Install, update & remove watch apps, watchfaces & plugins)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(18.dp))
+                .background(
+                    Brush.linearGradient(
+                        listOf(LinkColors.AccentIndigo.copy(alpha = 0.20f), Color(0xFF181314).copy(alpha = 0.84f))
+                    )
+                )
+                .border(1.dp, LinkColors.AccentSoft.copy(alpha = 0.35f), RoundedCornerShape(18.dp))
+                .clickable { onNavigate(LinkScreen.STORE) }
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(CircleShape)
+                        .background(LinkColors.AccentIndigo.copy(alpha = 0.24f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(LucideIcons.ShoppingBag, null, tint = LinkColors.AccentSoft, modifier = Modifier.size(16.dp))
+                }
+                Column {
+                    Text(
+                        "Watch Store",
+                        color = LinkColors.TextPrimary,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text("Apps, watchfaces & plugins", color = LinkColors.TextSecondary, fontSize = 11.sp)
+                }
+            }
+            Icon(LucideIcons.ChevronRight, null, tint = LinkColors.AccentSoft, modifier = Modifier.size(18.dp))
         }
 
         Spacer(Modifier.height(10.dp))
@@ -1224,9 +1269,9 @@ fun SettingsScreen(
 
         ActionRow(
             title = "About AsteroidSync+",
-            subtitle = "v1.3.4 • ${settings.watchModel} • MTU ${runtime.negotiatedMtu}",
+            subtitle = "v1.4.0 • ${settings.watchModel} • MTU ${runtime.negotiatedMtu}",
             onClick = {
-                LinkRepository.showToast("${settings.watchModel} • AsteroidSync+ v1.3.4")
+                LinkRepository.showToast("${settings.watchModel} • AsteroidSync+ v1.4.0")
             }
         )
 
