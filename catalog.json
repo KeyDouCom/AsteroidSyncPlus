@@ -75,6 +75,10 @@
           }
         ]
       }
+    },
+    {
+      "id": "asteroid-wifi",
+      "manifest_url": "https://raw.githubusercontent.com/KeyDouCom/asteroid-wifi/main/asteroid-app.json"
     }
   ]
 }
