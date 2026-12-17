@@ -295,4 +295,34 @@ object LucideIcons {
             stroke("M 18 13 L 18 19 C 18 20.1 17.1 21 16 21 L 5 21 C 3.9 21 3 20.1 3 19 L 3 8 C 3 6.9 3.9 6 5 6 L 11 6")
         }
     }
+
+    val Monitor: ImageVector by lazy {
+        icon("Monitor") {
+            stroke("M 2 4 L 22 4 L 22 17 L 2 17 Z")
+            stroke("M 8 21 L 16 21")
+            stroke("M 12 17 L 12 21")
+        }
+    }
+
+    val Star: ImageVector by lazy {
+        icon("Star") {
+            stroke("M 12 2 L 15.1 8.3 L 22 9.3 L 17 14.1 L 18.2 21 L 12 17.8 L 5.8 21 L 7 14.1 L 2 9.3 L 8.9 8.3 Z")
+        }
+    }
+
+    val Snowflake: ImageVector by lazy {
+        icon("Snowflake") {
+            stroke("M 12 2 L 12 22")
+            stroke("M 2 12 L 22 12")
+            stroke("M 4.9 4.9 L 19.1 19.1")
+            stroke("M 19.1 4.9 L 4.9 19.1")
+        }
+    }
+
+    val Gem: ImageVector by lazy {
+        icon("Gem") {
+            stroke("M 6 3 L 18 3 L 22 9 L 12 22 L 2 9 Z")
+            stroke("M 2 9 L 22 9")
+        }
+    }
 }

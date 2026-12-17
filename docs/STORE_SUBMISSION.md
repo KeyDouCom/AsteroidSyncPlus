@@ -54,9 +54,11 @@ External developers don't need to open a PR every time they release a new versio
 Whenever you release a new version, just update `asteroid-app.json` in your own repo — **AsteroidSync+** automatically picks up the new version, changelog, screenshots, and download link!
 
 ## Supported Types & Categories
-- **`type: "app"`** → `daily`, `health`, `remotes`, `tools`, `games`
-- **`type: "plugin"`** → `helpers`, `drawers`, `themes`, `modules`
-- **`type: "watchface"`** → `digital`, `analog`, `info` *(use `"any"` in `"arch"` for pure QML watchfaces/drawers!)*
+- **`type: "app"`** → `daily`, `games`, `health`, `remotes`, `tools`
+- **`type: "plugin"`** → `drawers`, `helpers`, `modules`, `themes`
+- **`type: "watchface"`** → `analog`, `artistic`, `pop_culture`, `digital`, `hybrid`, `luxury`, `retro`, `seasonal`, `sports` *(use `"any"` in `"arch"` for pure QML watchfaces/drawers!)*
+
+> **Multi-category support:** You can list more than one category using a comma-separated string (`"category": "retro, pop_culture"`) or an array (`"categories": ["retro", "pop_culture"]`), and your item will appear under all matching categories automatically!
 
 ## Requirements
 - All URLs (`manifest_url`, `screenshots`, `arch.*.url`) must be HTTPS on `github.com` or `raw.githubusercontent.com`.

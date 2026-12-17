@@ -39,7 +39,7 @@ data class StoreInstallSpec(
 data class StoreItem(
     val id: String,
     val type: String,          // "app" | "watchface" | "plugin"
-    val category: String,      // "daily" | "health" | "remotes" | "tools" | "games" | "helpers" | "drawers" | "themes" | "modules" | "digital" | "analog"
+    val category: String,      // single or comma-separated keys, e.g. "retro, pop_culture"
     val name: String,
     val author: String,
     val license: String,
@@ -52,7 +52,12 @@ data class StoreItem(
     val screenshots: List<String>,
     val arch: Map<String, StoreArtifact>,
     val install: StoreInstallSpec
-)
+) {
+    val categoryList: List<String>
+        get() = category.split(",").map { it.trim().lowercase() }.filter { it.isNotEmpty() }
+
+    fun hasCategory(key: String): Boolean = key.lowercase() in categoryList
+}
 
 data class WatchStoreUiState(
     val items: List<StoreItem> = emptyList(),
@@ -647,10 +652,17 @@ object WatchStoreManager {
                 )
             }
         }
+        val catArr = o.optJSONArray("categories")
+        val parsedCategory = if (catArr != null && catArr.length() > 0) {
+            (0 until catArr.length()).mapNotNull { idx -> catArr.optString(idx, "").trim().takeIf { it.isNotEmpty() } }
+                .joinToString(", ")
+        } else {
+            o.optString("category", "tools")
+        }
         return StoreItem(
             id = o.getString("id"),
             type = o.optString("type", "app"),
-            category = o.optString("category", "tools"),
+            category = parsedCategory,
             name = o.getString("name"),
             author = o.optString("author", "Community"),
             license = o.optString("license", "GPL-3.0"),
