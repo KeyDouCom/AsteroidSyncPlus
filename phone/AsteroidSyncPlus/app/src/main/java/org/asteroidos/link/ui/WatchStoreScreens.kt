@@ -913,7 +913,7 @@ private fun StoreItemDetailView(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 DetailKvRow("Author", item.author)
-                if (item.sourceUrl.isNotBlank()) {
+                if (item.sourceUrl.isNotBlank() && item.sourceUrl != "unlisted") {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()

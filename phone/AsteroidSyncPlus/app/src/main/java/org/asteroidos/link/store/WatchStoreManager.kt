@@ -279,11 +279,55 @@ object WatchStoreManager {
                 val manifestObj = runCatching { JSONObject(manifestRaw) }.getOrDefault(JSONObject())
                 val detected = mutableMapOf<String, String>()
 
-                val items = _state.value.items
-                if (items.isNotEmpty()) {
+                val catalogItems = _state.value.items.filterNot { it.sourceUrl == "unlisted" }
+                val catalogIds = catalogItems.map { it.id }.toSet()
+
+                // Reconstruct any installed items whose external manifest was deleted/moved (Zero-Orphan Receipts)
+                val unlistedItems = mutableListOf<StoreItem>()
+                manifestObj.keys().forEach { id ->
+                    if (id !in catalogIds) {
+                        val rec = manifestObj.optJSONObject(id)
+                        if (rec != null) {
+                            val checkPath = rec.optString("check_path", "")
+                            val fArr = rec.optJSONArray("files") ?: JSONArray()
+                            val files = (0 until fArr.length()).map { idx ->
+                                val dest = fArr.optString(idx, "")
+                                StoreInstallFile(src = dest.substringAfterLast('/'), dest = dest)
+                            }.filter { it.dest.isNotBlank() }
+                            if (checkPath.isNotBlank() && files.isNotEmpty()) {
+                                unlistedItems.add(
+                                    StoreItem(
+                                        id = id,
+                                        type = rec.optString("type", "app"),
+                                        category = rec.optString("category", "tools"),
+                                        name = rec.optString("name", id),
+                                        author = rec.optString("author", "External"),
+                                        license = "Unlisted",
+                                        sourceUrl = "unlisted",
+                                        version = rec.optString("version", "installed"),
+                                        sizeKb = 0,
+                                        requiresBridge = false,
+                                        description = "Source unavailable (external manifest was removed or moved). You can still cleanly remove this item from your watch using the saved install receipt.",
+                                        changelog = "",
+                                        screenshots = emptyList(),
+                                        arch = emptyMap(),
+                                        install = StoreInstallSpec(
+                                            checkPath = checkPath,
+                                            files = files,
+                                            systemdUserService = rec.optString("systemd_user_service", "")
+                                        )
+                                    )
+                                )
+                            }
+                        }
+                    }
+                }
+
+                val allItems = catalogItems + unlistedItems
+                if (allItems.isNotEmpty()) {
                     // Check all check_paths in a single fast shell invocation
                     val script = buildString {
-                        for (item in items) {
+                        for (item in allItems) {
                             val p = item.install.checkPath.replace("'", "'\\''")
                             append("[ -e '$p' ] && echo 'FOUND:${item.id}'; ")
                         }
@@ -292,12 +336,19 @@ object WatchStoreManager {
                     for (line in out.lines()) {
                         if (line.startsWith("FOUND:")) {
                             val id = line.removePrefix("FOUND:").trim()
-                            val ver = manifestObj.optString(id, "").ifBlank { "installed" }
+                            val rawEntry = manifestObj.opt(id)
+                            val ver = when (rawEntry) {
+                                is JSONObject -> rawEntry.optString("version", "installed").ifBlank { "installed" }
+                                is String -> rawEntry.ifBlank { "installed" }
+                                else -> "installed"
+                            }
                             detected[id] = ver
                         }
                     }
                 }
-                update { it.copy(installedVersions = detected) }
+                // Only keep unlisted receipts that are actually still present on the watch
+                val finalItems = catalogItems + unlistedItems.filter { it.id in detected }
+                update { it.copy(items = finalItems, installedVersions = detected) }
 
                 // Merge detected apps into phone's Watch App Backup if watch already has apps
                 if (detected.isNotEmpty()) {
@@ -380,8 +431,8 @@ object WatchStoreManager {
             val cmd = buildInstallCommand(item, remoteTmp, isTarGz)
             t.exec(cmd, timeoutMs = 30_000)
 
-            // Update watch-side installed.json manifest
-            updateRemoteManifest(t, item.id, item.version)
+            // Update watch-side installed.json manifest with full uninstall receipt
+            updateRemoteManifest(t, item, remove = false)
 
             // Update phone backup & local state
             val nextInstalled = _state.value.installedVersions + (item.id to item.version)
@@ -428,14 +479,21 @@ object WatchStoreManager {
                     sb.append("su - ceres -c 'export XDG_RUNTIME_DIR=/run/user/1000; systemctl --user daemon-reload' 2>/dev/null || true; ")
                 }
                 t.exec(sb.toString())
-                updateRemoteManifest(t, item.id, null)
+                updateRemoteManifest(t, item, remove = true)
 
                 val nextInstalled = _state.value.installedVersions - item.id
+                // If this was an unlisted/orphaned receipt, drop it from the store list now that it's removed
+                val nextItems = if (item.sourceUrl == "unlisted") {
+                    _state.value.items.filterNot { it.id == item.id }
+                } else {
+                    _state.value.items
+                }
                 val prefs = AsteroidLinkApp.instance.prefs
                 prefs.update { it.copy(storeBackupIds = it.storeBackupIds - item.id) }
 
                 update {
                     it.copy(
+                        items = nextItems,
                         installedVersions = nextInstalled,
                         busyItemId = null,
                         progressFraction = 0f,
@@ -478,10 +536,25 @@ object WatchStoreManager {
         return sb.toString()
     }
 
-    private fun updateRemoteManifest(t: WatchTransport, id: String, version: String?) {
+    private fun updateRemoteManifest(t: WatchTransport, item: StoreItem, remove: Boolean) {
         val currentRaw = t.exec("cat $REMOTE_MANIFEST_PATH 2>/dev/null || echo '{}'").trim()
         val obj = runCatching { JSONObject(currentRaw) }.getOrDefault(JSONObject())
-        if (version == null) obj.remove(id) else obj.put(id, version)
+        if (remove) {
+            obj.remove(item.id)
+        } else {
+            val filesArr = JSONArray()
+            item.install.files.forEach { filesArr.put(it.dest) }
+            val receipt = JSONObject()
+                .put("version", item.version)
+                .put("name", item.name)
+                .put("type", item.type)
+                .put("category", item.category)
+                .put("author", item.author)
+                .put("check_path", item.install.checkPath)
+                .put("systemd_user_service", item.install.systemdUserService)
+                .put("files", filesArr)
+            obj.put(item.id, receipt)
+        }
         val escaped = obj.toString().replace("'", "'\\''")
         t.exec(
             "mkdir -p /home/ceres/.local/share/asteroid-store && " +
