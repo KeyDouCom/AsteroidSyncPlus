@@ -53,7 +53,7 @@ import org.asteroidos.link.store.WatchStoreUiState
 
 private const val ACTION_USB_PERMISSION = "org.asteroidos.link.USB_PERMISSION"
 
-private enum class StoreTab { WATCHFACES, APPS, PLUGINS, SEARCH }
+private enum class StoreTab { CONNECT, WATCHFACES, APPS, PLUGINS }
 
 private data class CategoryDef(val key: String, val label: String, val icon: ImageVector)
 
@@ -81,27 +81,57 @@ fun WatchStoreHostScreen(
     val context = LocalContext.current
     val storeState by WatchStoreManager.state.collectAsStateWithLifecycle()
 
-    var activeTab by remember { mutableStateOf(StoreTab.APPS) }
+    // Start on Connect tab when disconnected so beginners immediately see how to connect; Apps if already connected
+    var activeTab by remember { mutableStateOf(if (storeState.connected) StoreTab.APPS else StoreTab.CONNECT) }
     var appsCategory by remember { mutableStateOf<String?>(null) }
     var pluginsCategory by remember { mutableStateOf<String?>(null) }
     var selectedItemId by remember { mutableStateOf<String?>(null) }
     var showSettings by remember { mutableStateOf(false) }
-    var showConnDrawer by remember { mutableStateOf(false) }
-    var connMode by remember { mutableStateOf("usb") } // "usb" | "wifi"
     var wifiIp by remember(settings.storeLastWifiIp) { mutableStateOf(settings.storeLastWifiIp) }
     var wifiPass by remember { mutableStateOf("") }
     var searchQuery by remember { mutableStateOf("") }
     var searchFilter by remember { mutableStateOf("all") }
     var confirmRemoveItem by remember { mutableStateOf<StoreItem?>(null) }
 
-    // Ensure catalog is loaded respecting user's cache / auto-refresh interval
-    LaunchedEffect(Unit) {
-        WatchStoreManager.ensureCatalogLoaded(context, forceRefresh = false)
+    fun requestUsbConnect(silentIfNone: Boolean = false) {
+        val found = UsbAdbTransport.findAdbDevice(context)
+        if (found == null) {
+            if (!silentIfNone) {
+                LinkRepository.showToast("No watch found in ADB Mode — check Settings → USB → ADB Mode")
+            }
+            return
+        }
+        val (device, _) = found
+        val mgr = context.getSystemService(Context.USB_SERVICE) as UsbManager
+        if (mgr.hasPermission(device)) {
+            WatchStoreManager.connectUsb(context, device)
+        } else {
+            val piFlags = if (Build.VERSION.SDK_INT >= 31) {
+                PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            } else {
+                PendingIntent.FLAG_UPDATE_CURRENT
+            }
+            val pi = PendingIntent.getBroadcast(
+                context,
+                0,
+                Intent(ACTION_USB_PERMISSION).setPackage(context.packageName),
+                piFlags
+            )
+            mgr.requestPermission(device, pi)
+        }
     }
 
-    // Listen for Android USB permission grant when user taps Connect USB
+    // Load catalog (respecting cache interval) & auto-detect already plugged-in USB watch
+    LaunchedEffect(Unit) {
+        WatchStoreManager.ensureCatalogLoaded(context, forceRefresh = false)
+        if (!storeState.connected && !storeState.connecting) {
+            requestUsbConnect(silentIfNone = true)
+        }
+    }
+
+    // Listen for USB permission grant + plug-and-play USB attach / detach
     DisposableEffect(context) {
-        val receiver = object : BroadcastReceiver() {
+        val permReceiver = object : BroadcastReceiver() {
             override fun onReceive(ctx: Context?, intent: Intent?) {
                 if (intent?.action != ACTION_USB_PERMISSION) return
                 val granted = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)
@@ -118,29 +148,29 @@ fun WatchStoreHostScreen(
                 }
             }
         }
-        val filter = IntentFilter(ACTION_USB_PERMISSION)
-        ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
-        onDispose { runCatching { context.unregisterReceiver(receiver) } }
-    }
-
-    fun requestUsbConnect() {
-        val found = UsbAdbTransport.findAdbDevice(context)
-        if (found == null) {
-            LinkRepository.showToast("No watch found in ADB Mode — check Settings → USB → ADB Mode")
-            return
-        }
-        val (device, _) = found
-        val mgr = context.getSystemService(Context.USB_SERVICE) as UsbManager
-        if (mgr.hasPermission(device)) {
-            WatchStoreManager.connectUsb(context, device)
-        } else {
-            val piFlags = if (Build.VERSION.SDK_INT >= 31) {
-                PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-            } else {
-                PendingIntent.FLAG_UPDATE_CURRENT
+        val usbHotplugReceiver = object : BroadcastReceiver() {
+            override fun onReceive(ctx: Context?, intent: Intent?) {
+                when (intent?.action) {
+                    UsbManager.ACTION_USB_DEVICE_ATTACHED -> {
+                        if (!WatchStoreManager.state.value.connected) {
+                            requestUsbConnect(silentIfNone = true)
+                        }
+                    }
+                    UsbManager.ACTION_USB_DEVICE_DETACHED -> {
+                        WatchStoreManager.onUsbDetached()
+                    }
+                }
             }
-            val pi = PendingIntent.getBroadcast(context, 0, Intent(ACTION_USB_PERMISSION).setPackage(context.packageName), piFlags)
-            mgr.requestPermission(device, pi)
+        }
+        ContextCompat.registerReceiver(context, permReceiver, IntentFilter(ACTION_USB_PERMISSION), ContextCompat.RECEIVER_NOT_EXPORTED)
+        val hotplugFilter = IntentFilter().apply {
+            addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED)
+            addAction(UsbManager.ACTION_USB_DEVICE_DETACHED)
+        }
+        ContextCompat.registerReceiver(context, usbHotplugReceiver, hotplugFilter, ContextCompat.RECEIVER_EXPORTED)
+        onDispose {
+            runCatching { context.unregisterReceiver(permReceiver) }
+            runCatching { context.unregisterReceiver(usbHotplugReceiver) }
         }
     }
 
@@ -150,7 +180,7 @@ fun WatchStoreHostScreen(
             confirmRemoveItem != null -> confirmRemoveItem = null
             selectedItemId != null -> selectedItemId = null
             showSettings -> showSettings = false
-            showConnDrawer -> showConnDrawer = false
+            searchQuery.isNotBlank() -> searchQuery = ""
             activeTab == StoreTab.APPS && appsCategory != null -> appsCategory = null
             activeTab == StoreTab.PLUGINS && pluginsCategory != null -> pluginsCategory = null
             else -> onExitToHome()
@@ -167,8 +197,12 @@ fun WatchStoreHostScreen(
             onRefreshNow = { WatchStoreManager.ensureCatalogLoaded(context, forceRefresh = true) },
             onRestoreBackup = {
                 showSettings = false
-                if (!storeState.connected) showConnDrawer = true
-                WatchStoreManager.restoreBackup()
+                if (!storeState.connected) {
+                    activeTab = StoreTab.CONNECT
+                    LinkRepository.showToast("Connect your watch first to restore")
+                } else {
+                    WatchStoreManager.restoreBackup()
+                }
             },
             onClearCache = { WatchStoreManager.clearCache(context) }
         )
@@ -177,16 +211,16 @@ fun WatchStoreHostScreen(
             item = selectedItem,
             storeState = storeState,
             onBack = { selectedItemId = null },
-            onOpenConn = {
+            onGoToConnect = {
                 selectedItemId = null
-                showConnDrawer = true
+                activeTab = StoreTab.CONNECT
             },
             onInstall = { WatchStoreManager.installItem(selectedItem) },
             onAskRemove = { confirmRemoveItem = selectedItem }
         )
 
         else -> Column(modifier = Modifier.fillMaxSize()) {
-            // Top bar: left ‹ jumps straight to Home; right has USB/Wi-Fi pill + ⚙ Store Settings
+            // Top bar: ‹ jumps straight to Home; right has non-clickable status pill + ⚙ Store Settings
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -208,28 +242,8 @@ fun WatchStoreHostScreen(
                 }
 
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    // Compact USB/Wi-Fi connection pill
-                    Row(
-                        modifier = Modifier
-                            .smokyGlass(CircleShape)
-                            .clickable { showConnDrawer = !showConnDrawer }
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(7.dp)
-                                .clip(CircleShape)
-                                .background(if (storeState.connected) LinkColors.Emerald else Color(0xFFFBBF24))
-                        )
-                        Text(
-                            if (storeState.connected) storeState.transportLabel else "USB / Wi-Fi ▾",
-                            color = LinkColors.TextPrimary,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
+                    // Pure non-clickable status indicator pill
+                    ConnectionStatusBadge(storeState)
 
                     // Store Settings gear icon
                     Box(
@@ -244,119 +258,73 @@ fun WatchStoreHostScreen(
                 }
             }
 
-            // Expandable USB (ADB) / Wi-Fi (SSH) Connection Drawer
-            if (showConnDrawer) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp)
-                        .padding(bottom = 10.dp)
-                        .smokyGlass(RoundedCornerShape(16.dp))
-                        .padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Row(
+            // Sleek Search Bar right above the 4 tabs
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp)
+                    .padding(bottom = 10.dp)
+                    .smokyGlass(RoundedCornerShape(14.dp))
+                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(LucideIcons.Search, null, tint = LinkColors.TextMuted, modifier = Modifier.size(15.dp))
+                Box(modifier = Modifier.weight(1f)) {
+                    if (searchQuery.isEmpty()) {
+                        Text("Search watchfaces, apps & plugins...", color = LinkColors.TextMuted, fontSize = 12.5.sp)
+                    }
+                    BasicTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        singleLine = true,
+                        textStyle = TextStyle(color = Color.White, fontSize = 12.5.sp),
+                        cursorBrush = SolidColor(LinkColors.AccentSoft),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                if (searchQuery.isNotEmpty()) {
+                    Text(
+                        "✕",
+                        color = LinkColors.TextSecondary,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(11.dp))
-                            .background(Color.Black.copy(alpha = 0.4f))
-                            .padding(4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        StoreModeChip("USB Cable (ADB)", LucideIcons.Usb, connMode == "usb", Modifier.weight(1f)) {
-                            connMode = "usb"
-                        }
-                        StoreModeChip("Wi-Fi (SSH)", LucideIcons.Wifi, connMode == "wifi", Modifier.weight(1f)) {
-                            connMode = "wifi"
-                        }
-                    }
-
-                    if (connMode == "wifi") {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            StoreTextField(
-                                value = wifiIp,
-                                onValueChange = { wifiIp = it },
-                                placeholder = "Watch IP (192.168.0.47)",
-                                modifier = Modifier.weight(1.4f)
-                            )
-                            StoreTextField(
-                                value = wifiPass,
-                                onValueChange = { wifiPass = it },
-                                placeholder = "SSH pass",
-                                isPassword = true,
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            text = when {
-                                storeState.connecting -> "Connecting to watch..."
-                                storeState.connected -> "Connected • ${storeState.watchHost} (${storeState.watchArch})"
-                                connMode == "usb" -> "Set watch to Settings → USB → ADB Mode & plug in"
-                                else -> "Connect watch & phone to same Wi-Fi"
-                            },
-                            color = if (storeState.connected) LinkColors.Emerald else LinkColors.TextSecondary,
-                            fontSize = 11.sp,
-                            modifier = Modifier.weight(1f).padding(end = 8.dp)
-                        )
-                        Button(
-                            onClick = {
-                                if (storeState.connected) {
-                                    WatchStoreManager.disconnect()
-                                } else if (connMode == "usb") {
-                                    requestUsbConnect()
-                                } else {
-                                    WatchStoreManager.connectWifi(wifiIp, wifiPass)
-                                }
-                            },
-                            enabled = !storeState.connecting,
-                            shape = RoundedCornerShape(10.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = if (storeState.connected) Color.White.copy(alpha = 0.1f) else LinkColors.AccentIndigo
-                            ),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-                        ) {
-                            Text(
-                                if (storeState.connected) "Disconnect" else "Connect",
-                                color = Color.White,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                    }
+                            .clip(CircleShape)
+                            .clickable { searchQuery = "" }
+                            .padding(horizontal = 4.dp)
+                    )
                 }
             }
 
-            // 4-Tab Top Navigation Bar (Watchfaces | Apps | Plugins | Search)
+            // 4 Spacious Top Tabs: Connect | Watchfaces | Apps | Plugins
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(Color(0xFF120E0F).copy(alpha = 0.72f))
                     .border(width = 0.5.dp, color = Color.White.copy(alpha = 0.08f))
             ) {
-                StoreTopTab("Watchfaces", LucideIcons.Clock, activeTab == StoreTab.WATCHFACES, Modifier.weight(1f)) {
+                StoreTopTab("Connect", LucideIcons.Usb, activeTab == StoreTab.CONNECT && searchQuery.isBlank(), Modifier.weight(1f)) {
+                    searchQuery = ""
+                    activeTab = StoreTab.CONNECT
+                }
+                StoreTopTab("Watchfaces", LucideIcons.Clock, activeTab == StoreTab.WATCHFACES && searchQuery.isBlank(), Modifier.weight(1f)) {
+                    searchQuery = ""
                     activeTab = StoreTab.WATCHFACES
                 }
-                StoreTopTab("Apps", LucideIcons.Layers, activeTab == StoreTab.APPS, Modifier.weight(1f)) {
+                StoreTopTab("Apps", LucideIcons.Layers, activeTab == StoreTab.APPS && searchQuery.isBlank(), Modifier.weight(1f)) {
+                    searchQuery = ""
                     activeTab = StoreTab.APPS
                     appsCategory = null
                 }
-                StoreTopTab("Plugins", LucideIcons.Plug, activeTab == StoreTab.PLUGINS, Modifier.weight(1f)) {
+                StoreTopTab("Plugins", LucideIcons.Plug, activeTab == StoreTab.PLUGINS && searchQuery.isBlank(), Modifier.weight(1f)) {
+                    searchQuery = ""
                     activeTab = StoreTab.PLUGINS
                     pluginsCategory = null
                 }
-                StoreTopTab("Search", LucideIcons.Search, activeTab == StoreTab.SEARCH, Modifier.weight(1f)) {
-                    activeTab = StoreTab.SEARCH
-                }
             }
 
-            // Tab Content
+            // Main Scrollable Content
             Column(
                 modifier = Modifier
                     .fillMaxSize()
@@ -375,213 +343,53 @@ fun WatchStoreHostScreen(
                     }
                 }
 
-                // Smart Restore Previous Apps Banner when connected to a fresh/wiped watch
-                val missingBackupCount = if (storeState.connected) {
-                    settings.storeBackupIds.count { id ->
-                        id !in storeState.installedVersions && storeState.items.any { it.id == id }
-                    }
-                } else 0
-                if (missingBackupCount > 0) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(LinkColors.AccentIndigo.copy(alpha = 0.14f))
-                            .border(1.dp, LinkColors.AccentSoft.copy(alpha = 0.35f), RoundedCornerShape(16.dp))
-                            .padding(12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                            Text("Restore Previous Watch Setup", color = LinkColors.TextPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
-                            Text(
-                                "$missingBackupCount backed-up item${if (missingBackupCount == 1) "" else "s"} not on this watch yet",
-                                color = LinkColors.TextSecondary,
-                                fontSize = 11.sp
-                            )
-                        }
-                        Button(
-                            onClick = { WatchStoreManager.restoreBackup() },
-                            enabled = storeState.busyItemId == null,
-                            shape = RoundedCornerShape(10.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = LinkColors.AccentIndigo),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-                        ) {
-                            Text("Restore", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                        }
-                    }
-                }
-
-                when (activeTab) {
-                    StoreTab.WATCHFACES -> {
-                        val wfs = storeState.items.filter { it.type == "watchface" }
-                        if (wfs.isEmpty()) {
-                            EmptyStoreCard("No watchfaces in catalog yet — community PRs welcome via catalog.json!")
-                        } else {
-                            wfs.chunked(2).forEach { pair ->
-                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    pair.forEach { wf ->
-                                        WatchfaceGridCard(
-                                            item = wf,
-                                            installedVersion = storeState.installedVersions[wf.id],
-                                            modifier = Modifier.weight(1f),
-                                            onClick = { selectedItemId = wf.id }
-                                        )
-                                    }
-                                    if (pair.size == 1) Spacer(Modifier.weight(1f))
-                                }
-                            }
+                // Live Top Search Results override current tab when user types
+                if (searchQuery.isNotBlank()) {
+                    if (!storeState.connected) {
+                        ConnectWatchRibbon("Connect watch to install or view installed") {
+                            searchQuery = ""
+                            activeTab = StoreTab.CONNECT
                         }
                     }
 
-                    StoreTab.APPS -> {
-                        val allApps = storeState.items.filter { it.type == "app" }
-                        if (appsCategory == null) {
-                            AllItemsBanner(
-                                title = "ALL APPS",
-                                subtitle = "Browse all ${allApps.size} curated watch apps",
-                                icon = LucideIcons.Grid,
-                                onClick = { appsCategory = "all" }
-                            )
-                            APP_CATEGORIES.chunked(2).forEach { pair ->
-                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    pair.forEach { cat ->
-                                        val count = if (cat.key == "installed") {
-                                            allApps.count { it.id in storeState.installedVersions }
-                                        } else {
-                                            allApps.count { it.category == cat.key }
-                                        }
-                                        CategoryGridCard(
-                                            cat = cat,
-                                            countLabel = "$count ${if (count == 1) "app" else "apps"}",
-                                            modifier = Modifier.weight(1f),
-                                            onClick = { appsCategory = cat.key }
-                                        )
-                                    }
-                                }
-                            }
-                        } else {
-                            val title = if (appsCategory == "all") "All Apps"
-                            else APP_CATEGORIES.find { it.key == appsCategory }?.label ?: "Apps"
-                            DrillDownBar(title = title, onBack = { appsCategory = null })
-                            val filtered = when (appsCategory) {
-                                "all" -> allApps
-                                "installed" -> allApps.filter { it.id in storeState.installedVersions }
-                                else -> allApps.filter { it.category == appsCategory }
-                            }
-                            if (filtered.isEmpty()) {
-                                EmptyStoreCard("No apps in $title yet — community PRs welcome!")
-                            } else {
-                                filtered.forEach { item ->
-                                    StoreItemListCard(
-                                        item = item,
-                                        installedVersion = storeState.installedVersions[item.id],
-                                        onClick = { selectedItemId = item.id }
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        val filters = listOf(
+                            "all" to "All",
+                            "watchface" to "Watchfaces",
+                            "app" to "Apps",
+                            "plugin" to "Plugins",
+                            "installed" to "Installed"
+                        )
+                        items(filters) { (key, lbl) ->
+                            val sel = searchFilter == key
+                            Box(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(if (sel) LinkColors.AccentIndigo.copy(alpha = 0.25f) else Color.White.copy(alpha = 0.06f))
+                                    .border(
+                                        1.dp,
+                                        if (sel) LinkColors.AccentSoft.copy(alpha = 0.45f) else Color.Transparent,
+                                        CircleShape
                                     )
-                                }
-                            }
-                        }
-                    }
-
-                    StoreTab.PLUGINS -> {
-                        val allPlugins = storeState.items.filter { it.type == "plugin" }
-                        if (pluginsCategory == null) {
-                            AllItemsBanner(
-                                title = "ALL PLUGINS",
-                                subtitle = "Core helpers, app drawers & themes (${allPlugins.size})",
-                                icon = LucideIcons.Plug,
-                                onClick = { pluginsCategory = "all" }
-                            )
-                            PLUGIN_CATEGORIES.chunked(2).forEach { pair ->
-                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    pair.forEach { cat ->
-                                        val count = allPlugins.count { it.category == cat.key }
-                                        CategoryGridCard(
-                                            cat = cat,
-                                            countLabel = "$count ${if (count == 1) "plugin" else "plugins"}",
-                                            modifier = Modifier.weight(1f),
-                                            onClick = { pluginsCategory = cat.key }
-                                        )
-                                    }
-                                }
-                            }
-                        } else {
-                            val title = if (pluginsCategory == "all") "All Plugins"
-                            else PLUGIN_CATEGORIES.find { it.key == pluginsCategory }?.label ?: "Plugins"
-                            DrillDownBar(title = title, onBack = { pluginsCategory = null })
-                            val filtered = if (pluginsCategory == "all") allPlugins
-                            else allPlugins.filter { it.category == pluginsCategory }
-                            if (filtered.isEmpty()) {
-                                EmptyStoreCard("No plugins in $title yet — community PRs welcome!")
-                            } else {
-                                filtered.forEach { item ->
-                                    StoreItemListCard(
-                                        item = item,
-                                        installedVersion = storeState.installedVersions[item.id],
-                                        onClick = { selectedItemId = item.id }
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    StoreTab.SEARCH -> {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .smokyGlass(RoundedCornerShape(14.dp))
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(LucideIcons.Search, null, tint = LinkColors.TextMuted, modifier = Modifier.size(16.dp))
-                            Box(modifier = Modifier.weight(1f)) {
-                                if (searchQuery.isEmpty()) {
-                                    Text("Search watchfaces, apps & plugins...", color = LinkColors.TextMuted, fontSize = 13.sp)
-                                }
-                                BasicTextField(
-                                    value = searchQuery,
-                                    onValueChange = { searchQuery = it },
-                                    singleLine = true,
-                                    textStyle = TextStyle(color = Color.White, fontSize = 13.sp),
-                                    cursorBrush = SolidColor(LinkColors.AccentSoft),
-                                    modifier = Modifier.fillMaxWidth()
+                                    .clickable { searchFilter = key }
+                                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                            ) {
+                                Text(
+                                    lbl,
+                                    color = if (sel) LinkColors.AccentText else LinkColors.TextSecondary,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold
                                 )
                             }
                         }
+                    }
 
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            val filters = listOf(
-                                "all" to "All",
-                                "watchface" to "Watchfaces",
-                                "app" to "Apps",
-                                "plugin" to "Plugins",
-                                "installed" to "Installed"
-                            )
-                            items(filters) { (key, lbl) ->
-                                val sel = searchFilter == key
-                                Box(
-                                    modifier = Modifier
-                                        .clip(CircleShape)
-                                        .background(if (sel) LinkColors.AccentIndigo.copy(alpha = 0.25f) else Color.White.copy(alpha = 0.06f))
-                                        .border(
-                                            1.dp,
-                                            if (sel) LinkColors.AccentSoft.copy(alpha = 0.45f) else Color.Transparent,
-                                            CircleShape
-                                        )
-                                        .clickable { searchFilter = key }
-                                        .padding(horizontal = 12.dp, vertical = 6.dp)
-                                ) {
-                                    Text(
-                                        lbl,
-                                        color = if (sel) LinkColors.AccentText else LinkColors.TextSecondary,
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                }
-                            }
+                    if (searchFilter == "installed" && !storeState.connected) {
+                        ConnectToViewInstalledCard {
+                            searchQuery = ""
+                            activeTab = StoreTab.CONNECT
                         }
-
+                    } else {
                         val q = searchQuery.trim().lowercase()
                         val matches = storeState.items.filter { item ->
                             val typeOk = when (searchFilter) {
@@ -589,26 +397,203 @@ fun WatchStoreHostScreen(
                                 "watchface", "app", "plugin" -> item.type == searchFilter
                                 else -> true
                             }
-                            typeOk && (q.isEmpty() ||
+                            typeOk && (
                                 item.name.lowercase().contains(q) ||
-                                item.description.lowercase().contains(q) ||
-                                item.author.lowercase().contains(q) ||
-                                item.id.lowercase().contains(q))
+                                    item.description.lowercase().contains(q) ||
+                                    item.author.lowercase().contains(q) ||
+                                    item.id.lowercase().contains(q)
+                                )
                         }
                         if (matches.isEmpty()) {
-                            EmptyStoreCard("No matching items found")
+                            EmptyStoreCard("No matches for \"$searchQuery\"")
                         } else {
                             matches.forEach { item ->
                                 StoreItemListCard(
                                     item = item,
+                                    connected = storeState.connected,
                                     installedVersion = storeState.installedVersions[item.id],
                                     onClick = { selectedItemId = item.id }
                                 )
                             }
                         }
                     }
+                } else {
+                    when (activeTab) {
+                        StoreTab.CONNECT -> ConnectTabContent(
+                            storeState = storeState,
+                            settings = settings,
+                            wifiIp = wifiIp,
+                            onWifiIpChange = { wifiIp = it },
+                            wifiPass = wifiPass,
+                            onWifiPassChange = { wifiPass = it },
+                            onConnectWifi = { WatchStoreManager.connectWifi(wifiIp, wifiPass) },
+                            onScanUsb = { requestUsbConnect(silentIfNone = false) },
+                            onDisconnect = { WatchStoreManager.disconnect() },
+                            onBrowseApps = { activeTab = StoreTab.APPS },
+                            onRestoreBackup = { WatchStoreManager.restoreBackup() },
+                            onOpenWifiApp = {
+                                val wifiItem = storeState.items.find { it.id == "asteroid-wifi" }
+                                if (wifiItem != null) {
+                                    selectedItemId = wifiItem.id
+                                } else {
+                                    activeTab = StoreTab.APPS
+                                    appsCategory = "tools"
+                                }
+                            }
+                        )
+
+                        StoreTab.WATCHFACES -> {
+                            if (!storeState.connected) {
+                                ConnectWatchRibbon("Connect watch to install watchfaces") {
+                                    activeTab = StoreTab.CONNECT
+                                }
+                            }
+                            val wfs = storeState.items.filter { it.type == "watchface" }
+                            if (wfs.isEmpty()) {
+                                EmptyStoreCard("No watchfaces in catalog yet — community PRs welcome via catalog.json!")
+                            } else {
+                                wfs.chunked(2).forEach { pair ->
+                                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        pair.forEach { wf ->
+                                            WatchfaceGridCard(
+                                                item = wf,
+                                                connected = storeState.connected,
+                                                installedVersion = storeState.installedVersions[wf.id],
+                                                modifier = Modifier.weight(1f),
+                                                onClick = { selectedItemId = wf.id }
+                                            )
+                                        }
+                                        if (pair.size == 1) Spacer(Modifier.weight(1f))
+                                    }
+                                }
+                            }
+                        }
+
+                        StoreTab.APPS -> {
+                            val allApps = storeState.items.filter { it.type == "app" }
+                            if (appsCategory == null) {
+                                if (!storeState.connected) {
+                                    ConnectWatchRibbon("Connect watch to install & manage apps") {
+                                        activeTab = StoreTab.CONNECT
+                                    }
+                                }
+                                AllItemsBanner(
+                                    title = "ALL APPS",
+                                    subtitle = "Browse all ${allApps.size} curated watch apps",
+                                    icon = LucideIcons.Grid,
+                                    onClick = { appsCategory = "all" }
+                                )
+                                APP_CATEGORIES.chunked(2).forEach { pair ->
+                                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        pair.forEach { cat ->
+                                            val countLabel = if (cat.key == "installed") {
+                                                if (storeState.connected) {
+                                                    "${allApps.count { it.id in storeState.installedVersions }} installed"
+                                                } else {
+                                                    "Connect watch"
+                                                }
+                                            } else {
+                                                val c = allApps.count { it.category == cat.key }
+                                                "$c ${if (c == 1) "app" else "apps"}"
+                                            }
+                                            CategoryGridCard(
+                                                cat = cat,
+                                                countLabel = countLabel,
+                                                modifier = Modifier.weight(1f),
+                                                onClick = { appsCategory = cat.key }
+                                            )
+                                        }
+                                    }
+                                }
+                            } else {
+                                val title = if (appsCategory == "all") "All Apps"
+                                else APP_CATEGORIES.find { it.key == appsCategory }?.label ?: "Apps"
+                                DrillDownBar(title = title, onBack = { appsCategory = null })
+
+                                if (appsCategory == "installed" && !storeState.connected) {
+                                    ConnectToViewInstalledCard { activeTab = StoreTab.CONNECT }
+                                } else {
+                                    if (!storeState.connected) {
+                                        ConnectWatchRibbon("Connect watch to install apps") {
+                                            activeTab = StoreTab.CONNECT
+                                        }
+                                    }
+                                    val filtered = when (appsCategory) {
+                                        "all" -> allApps
+                                        "installed" -> allApps.filter { it.id in storeState.installedVersions }
+                                        else -> allApps.filter { it.category == appsCategory }
+                                    }
+                                    if (filtered.isEmpty()) {
+                                        EmptyStoreCard("No apps in $title yet — community PRs welcome!")
+                                    } else {
+                                        filtered.forEach { item ->
+                                            StoreItemListCard(
+                                                item = item,
+                                                connected = storeState.connected,
+                                                installedVersion = storeState.installedVersions[item.id],
+                                                onClick = { selectedItemId = item.id }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        StoreTab.PLUGINS -> {
+                            val allPlugins = storeState.items.filter { it.type == "plugin" }
+                            if (pluginsCategory == null) {
+                                if (!storeState.connected) {
+                                    ConnectWatchRibbon("Connect watch to install plugins") {
+                                        activeTab = StoreTab.CONNECT
+                                    }
+                                }
+                                AllItemsBanner(
+                                    title = "ALL PLUGINS",
+                                    subtitle = "Core helpers, app drawers & themes (${allPlugins.size})",
+                                    icon = LucideIcons.Plug,
+                                    onClick = { pluginsCategory = "all" }
+                                )
+                                PLUGIN_CATEGORIES.chunked(2).forEach { pair ->
+                                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        pair.forEach { cat ->
+                                            val count = allPlugins.count { it.category == cat.key }
+                                            CategoryGridCard(
+                                                cat = cat,
+                                                countLabel = "$count ${if (count == 1) "plugin" else "plugins"}",
+                                                modifier = Modifier.weight(1f),
+                                                onClick = { pluginsCategory = cat.key }
+                                            )
+                                        }
+                                    }
+                                }
+                            } else {
+                                val title = if (pluginsCategory == "all") "All Plugins"
+                                else PLUGIN_CATEGORIES.find { it.key == pluginsCategory }?.label ?: "Plugins"
+                                DrillDownBar(title = title, onBack = { pluginsCategory = null })
+                                if (!storeState.connected) {
+                                    ConnectWatchRibbon("Connect watch to install plugins") {
+                                        activeTab = StoreTab.CONNECT
+                                    }
+                                }
+                                val filtered = if (pluginsCategory == "all") allPlugins
+                                else allPlugins.filter { it.category == pluginsCategory }
+                                if (filtered.isEmpty()) {
+                                    EmptyStoreCard("No plugins in $title yet — community PRs welcome!")
+                                } else {
+                                    filtered.forEach { item ->
+                                        StoreItemListCard(
+                                            item = item,
+                                            connected = storeState.connected,
+                                            installedVersion = storeState.installedVersions[item.id],
+                                            onClick = { selectedItemId = item.id }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(14.dp))
             }
         }
     }
@@ -645,17 +630,281 @@ fun WatchStoreHostScreen(
 }
 
 @Composable
+private fun ConnectTabContent(
+    storeState: WatchStoreUiState,
+    settings: LinkSettingsState,
+    wifiIp: String,
+    onWifiIpChange: (String) -> Unit,
+    wifiPass: String,
+    onWifiPassChange: (String) -> Unit,
+    onConnectWifi: () -> Unit,
+    onScanUsb: () -> Unit,
+    onDisconnect: () -> Unit,
+    onBrowseApps: () -> Unit,
+    onRestoreBackup: () -> Unit,
+    onOpenWifiApp: () -> Unit
+) {
+    if (storeState.connected) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .smokyGlass(RoundedCornerShape(18.dp))
+                .border(1.dp, LinkColors.Emerald.copy(alpha = 0.35f), RoundedCornerShape(18.dp))
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(LinkColors.Emerald))
+                Text("Watch Connected", color = LinkColors.Emerald, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+            }
+            DetailKvRow("Connection", storeState.transportLabel)
+            DetailKvRow("Watch", "${storeState.watchHost} (${storeState.watchArch})")
+            DetailKvRow("Detected Installed", "${storeState.installedVersions.size} items")
+
+            Row(modifier = Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Button(
+                    onClick = onBrowseApps,
+                    modifier = Modifier.weight(1.2f),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = LinkColors.AccentIndigo)
+                ) {
+                    Text("Browse Apps", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                }
+                OutlinedButton(
+                    onClick = onDisconnect,
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text("Disconnect", color = LinkColors.TextSecondary, fontSize = 12.5.sp)
+                }
+            }
+        }
+
+        // Smart Restore Previous Watch Setup banner
+        val missingBackupCount = settings.storeBackupIds.count { id ->
+            id !in storeState.installedVersions && storeState.items.any { it.id == id }
+        }
+        if (missingBackupCount > 0) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(LinkColors.AccentIndigo.copy(alpha = 0.14f))
+                    .border(1.dp, LinkColors.AccentSoft.copy(alpha = 0.35f), RoundedCornerShape(16.dp))
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text("Restore Previous Watch Setup", color = LinkColors.TextPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
+                Text(
+                    "$missingBackupCount backed-up item${if (missingBackupCount == 1) "" else "s"} from your previous watch aren't installed here yet.",
+                    color = LinkColors.TextSecondary,
+                    fontSize = 11.5.sp
+                )
+                Button(
+                    onClick = onRestoreBackup,
+                    enabled = storeState.busyItemId == null,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(11.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = LinkColors.AccentIndigo)
+                ) {
+                    Text("Restore $missingBackupCount Items", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+
+        // Helpful recommendation when connected over USB ADB and Wi-Fi Manager isn't installed yet
+        val hasWifiApp = "asteroid-wifi" in storeState.installedVersions
+        if (storeState.transportLabel.contains("USB", ignoreCase = true) && !hasWifiApp) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .smokyGlass(RoundedCornerShape(16.dp))
+                    .border(1.dp, Color(0xFF38BDF8).copy(alpha = 0.3f), RoundedCornerShape(16.dp))
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text("Tip: Go Wireless Next Time!", color = Color(0xFF7DD3FC), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                Text(
+                    "Install Wi-Fi Manager over USB now so you can connect your watch to Wi-Fi and install future apps wirelessly without the cable.",
+                    color = LinkColors.TextSecondary,
+                    fontSize = 11.5.sp,
+                    lineHeight = 16.sp
+                )
+                OutlinedButton(
+                    onClick = onOpenWifiApp,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(11.dp)
+                ) {
+                    Text("View Wi-Fi Manager", color = Color(0xFF7DD3FC), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    } else {
+        // 1. Wi-Fi (SSH) on TOP
+        Text("WI-FI (SSH)", color = LinkColors.TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+        Column(
+            modifier = Modifier.fillMaxWidth().smokyGlass(RoundedCornerShape(18.dp)).padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(9.dp)
+        ) {
+            Text("Connect wirelessly on the same Wi-Fi", color = LinkColors.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            StoreTextField(value = wifiIp, onValueChange = onWifiIpChange, placeholder = "Watch IP (e.g. 192.168.0.47)")
+            StoreTextField(
+                value = wifiPass,
+                onValueChange = onWifiPassChange,
+                placeholder = "SSH password (leave blank for stock AsteroidOS)",
+                isPassword = true
+            )
+            Button(
+                onClick = onConnectWifi,
+                enabled = !storeState.connecting && wifiIp.isNotBlank(),
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = LinkColors.AccentIndigo),
+                contentPadding = PaddingValues(vertical = 11.dp)
+            ) {
+                Text(
+                    if (storeState.connecting) "Connecting..." else "Connect via Wi-Fi (SSH)",
+                    color = Color.White,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+
+        // 2. USB Cable (ADB) auto-connect info BELOW
+        Text("USB CABLE (ADB) • AUTO-CONNECTS", color = LinkColors.TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .smokyGlass(RoundedCornerShape(18.dp))
+                .border(1.dp, LinkColors.AccentSoft.copy(alpha = 0.25f), RoundedCornerShape(18.dp))
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(9.dp)
+        ) {
+            Text("No Wi-Fi or PC needed — works on stock AsteroidOS", color = LinkColors.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            ConnectStepRow("1", "On your watch, open Settings → USB → ADB Mode")
+            ConnectStepRow("2", "Plug your watch charging puck into your phone (use a USB-C OTG adapter if USB-A)")
+            ConnectStepRow("3", "Accept Android's USB prompt — connects automatically! Tip: install Wi-Fi Manager once to go wireless later.")
+
+            OutlinedButton(
+                onClick = onScanUsb,
+                enabled = !storeState.connecting,
+                modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Text("Scan USB Cable", color = LinkColors.AccentText, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+            }
+            Text(
+                "OnePlus / Xiaomi / Oppo: enable \"OTG Connection\" in phone Settings if your watch isn't detected.",
+                color = LinkColors.TextMuted,
+                fontSize = 10.5.sp,
+                lineHeight = 14.sp
+            )
+        }
+    }
+}
+
+@Composable
+private fun ConnectStepRow(num: String, text: String) {
+    Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Box(
+            modifier = Modifier
+                .size(20.dp)
+                .clip(CircleShape)
+                .background(LinkColors.AccentIndigo.copy(alpha = 0.25f))
+                .border(1.dp, LinkColors.AccentSoft.copy(alpha = 0.45f), CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(num, color = LinkColors.AccentText, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+        }
+        Text(text, color = LinkColors.TextSecondary, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.weight(1f))
+    }
+}
+
+@Composable
+private fun ConnectionStatusBadge(storeState: WatchStoreUiState) {
+    Row(
+        modifier = Modifier
+            .smokyGlass(CircleShape)
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(7.dp)
+                .clip(CircleShape)
+                .background(if (storeState.connected) LinkColors.Emerald else Color(0xFFFBBF24))
+        )
+        Text(
+            if (storeState.connected) storeState.transportLabel else "Not Connected",
+            color = LinkColors.TextPrimary,
+            fontSize = 10.5.sp,
+            fontWeight = FontWeight.SemiBold
+        )
+    }
+}
+
+@Composable
+private fun ConnectWatchRibbon(message: String, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(Color(0xFFFBBF24).copy(alpha = 0.11f))
+            .border(1.dp, Color(0xFFFBBF24).copy(alpha = 0.30f), RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(message, color = Color(0xFFFDE68A), fontSize = 11.5.sp, modifier = Modifier.weight(1f).padding(end = 8.dp))
+        Text("Connect ›", color = Color(0xFFFBBF24), fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+    }
+}
+
+@Composable
+private fun ConnectToViewInstalledCard(onGoConnect: () -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .smokyGlass(RoundedCornerShape(18.dp))
+            .padding(20.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Icon(LucideIcons.Usb, null, tint = Color(0xFFFBBF24), modifier = Modifier.size(26.dp))
+        Text("Connect watch to view installed apps", color = LinkColors.TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+        Text(
+            "Plug in via USB (ADB Mode) or connect over Wi-Fi (SSH) to see what's currently installed on your watch.",
+            color = LinkColors.TextSecondary,
+            fontSize = 11.5.sp,
+            textAlign = TextAlign.Center,
+            lineHeight = 16.sp
+        )
+        Button(
+            onClick = onGoConnect,
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(12.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = LinkColors.AccentIndigo)
+        ) {
+            Text("Go to Connect Tab", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+        }
+    }
+}
+
+@Composable
 private fun StoreItemDetailView(
     item: StoreItem,
     storeState: WatchStoreUiState,
     onBack: () -> Unit,
-    onOpenConn: () -> Unit,
+    onGoToConnect: () -> Unit,
     onInstall: () -> Unit,
     onAskRemove: () -> Unit
 ) {
     val context = LocalContext.current
     val installedVer = storeState.installedVersions[item.id]
-    val isInstalled = installedVer != null
+    val isInstalled = storeState.connected && installedVer != null
     val hasUpdate = isInstalled && installedVer != "installed" && installedVer != item.version
     val isBusy = storeState.busyItemId == item.id
 
@@ -683,27 +932,7 @@ private fun StoreItemDetailView(
                     fontWeight = FontWeight.Bold
                 )
             }
-            Row(
-                modifier = Modifier
-                    .smokyGlass(CircleShape)
-                    .clickable(onClick = onOpenConn)
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(7.dp)
-                        .clip(CircleShape)
-                        .background(if (storeState.connected) LinkColors.Emerald else Color(0xFFFBBF24))
-                )
-                Text(
-                    if (storeState.connected) storeState.transportLabel else "Connect Watch",
-                    color = LinkColors.TextPrimary,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-            }
+            ConnectionStatusBadge(storeState)
         }
 
         Column(
@@ -731,12 +960,7 @@ private fun StoreItemDetailView(
                             modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(18.dp))
                         )
                     } else {
-                        Icon(
-                            iconForStoreItem(item),
-                            null,
-                            tint = LinkColors.AccentSoft,
-                            modifier = Modifier.size(30.dp)
-                        )
+                        Icon(iconForStoreItem(item), null, tint = LinkColors.AccentSoft, modifier = Modifier.size(30.dp))
                     }
                 }
                 Column(modifier = Modifier.weight(1f)) {
@@ -757,7 +981,7 @@ private fun StoreItemDetailView(
                 when {
                     !storeState.connected -> {
                         Button(
-                            onClick = onOpenConn,
+                            onClick = onGoToConnect,
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(14.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = LinkColors.AccentIndigo),
@@ -818,7 +1042,6 @@ private fun StoreItemDetailView(
                 }
             }
 
-            // Live Progress Bar
             if (isBusy) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(storeState.progressLabel, color = LinkColors.AccentText, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
@@ -1125,7 +1348,7 @@ private fun StoreSettingsView(
     }
 }
 
-// --- Store Helper Composables ---
+// --- Helper Composables ---
 
 @Composable
 private fun StoreTopTab(label: String, icon: ImageVector, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
@@ -1155,24 +1378,6 @@ private fun StoreTopTab(label: String, icon: ImageVector, selected: Boolean, mod
 }
 
 @Composable
-private fun StoreModeChip(label: String, icon: ImageVector, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
-    Row(
-        modifier = modifier
-            .clip(RoundedCornerShape(8.dp))
-            .background(if (selected) LinkColors.AccentIndigo.copy(alpha = 0.25f) else Color.Transparent)
-            .border(1.dp, if (selected) LinkColors.AccentSoft.copy(alpha = 0.4f) else Color.Transparent, RoundedCornerShape(8.dp))
-            .clickable(onClick = onClick)
-            .padding(vertical = 7.dp, horizontal = 6.dp),
-        horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Icon(icon, null, tint = if (selected) LinkColors.AccentText else LinkColors.TextMuted, modifier = Modifier.size(13.dp))
-        Spacer(Modifier.width(5.dp))
-        Text(label, color = if (selected) LinkColors.AccentText else LinkColors.TextMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-    }
-}
-
-@Composable
 private fun StoreTextField(
     value: String,
     onValueChange: (String) -> Unit,
@@ -1182,13 +1387,14 @@ private fun StoreTextField(
 ) {
     Box(
         modifier = modifier
+            .fillMaxWidth()
             .clip(RoundedCornerShape(10.dp))
             .background(Color.Black.copy(alpha = 0.45f))
             .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(10.dp))
-            .padding(horizontal = 10.dp, vertical = 8.dp)
+            .padding(horizontal = 11.dp, vertical = 9.dp)
     ) {
         if (value.isEmpty()) {
-            Text(placeholder, color = LinkColors.TextMuted, fontSize = 11.5.sp, maxLines = 1)
+            Text(placeholder, color = LinkColors.TextMuted, fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         BasicTextField(
             value = value,
@@ -1292,8 +1498,9 @@ private fun DrillDownBar(title: String, onBack: () -> Unit) {
 }
 
 @Composable
-private fun StoreItemListCard(item: StoreItem, installedVersion: String?, onClick: () -> Unit) {
+private fun StoreItemListCard(item: StoreItem, connected: Boolean, installedVersion: String?, onClick: () -> Unit) {
     val status = when {
+        !connected -> "View"
         installedVersion == null -> "Install"
         installedVersion != "installed" && installedVersion != item.version -> "Update"
         else -> "Installed"
@@ -1301,6 +1508,7 @@ private fun StoreItemListCard(item: StoreItem, installedVersion: String?, onClic
     val pillColor = when (status) {
         "Installed" -> LinkColors.Emerald
         "Update" -> Color(0xFF7DD3FC)
+        "View" -> LinkColors.TextSecondary
         else -> LinkColors.AccentText
     }
     Row(
@@ -1339,8 +1547,8 @@ private fun StoreItemListCard(item: StoreItem, installedVersion: String?, onClic
         Box(
             modifier = Modifier
                 .clip(CircleShape)
-                .background(pillColor.copy(alpha = 0.16f))
-                .border(1.dp, pillColor.copy(alpha = 0.35f), CircleShape)
+                .background(pillColor.copy(alpha = 0.14f))
+                .border(1.dp, pillColor.copy(alpha = 0.30f), CircleShape)
                 .padding(horizontal = 10.dp, vertical = 5.dp)
         ) {
             Text(status, color = pillColor, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
@@ -1349,8 +1557,17 @@ private fun StoreItemListCard(item: StoreItem, installedVersion: String?, onClic
 }
 
 @Composable
-private fun WatchfaceGridCard(item: StoreItem, installedVersion: String?, modifier: Modifier, onClick: () -> Unit) {
-    val isInstalled = installedVersion != null
+private fun WatchfaceGridCard(item: StoreItem, connected: Boolean, installedVersion: String?, modifier: Modifier, onClick: () -> Unit) {
+    val label = when {
+        !connected -> "View"
+        installedVersion != null -> "Installed"
+        else -> "Install"
+    }
+    val c = when (label) {
+        "Installed" -> LinkColors.Emerald
+        "View" -> LinkColors.TextSecondary
+        else -> LinkColors.AccentText
+    }
     Column(
         modifier = modifier
             .smokyGlass(RoundedCornerShape(20.dp))
@@ -1380,15 +1597,14 @@ private fun WatchfaceGridCard(item: StoreItem, installedVersion: String?, modifi
         }
         Text(item.name, color = LinkColors.TextPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text("${item.version} • ${item.author}", color = LinkColors.TextMuted, fontSize = 10.sp, maxLines = 1)
-        val c = if (isInstalled) LinkColors.Emerald else LinkColors.AccentText
         Box(
             modifier = Modifier
                 .clip(CircleShape)
-                .background(c.copy(alpha = 0.16f))
-                .border(1.dp, c.copy(alpha = 0.35f), CircleShape)
+                .background(c.copy(alpha = 0.14f))
+                .border(1.dp, c.copy(alpha = 0.30f), CircleShape)
                 .padding(horizontal = 10.dp, vertical = 4.dp)
         ) {
-            Text(if (isInstalled) "Installed" else "Install", color = c, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+            Text(label, color = c, fontSize = 10.sp, fontWeight = FontWeight.Bold)
         }
     }
 }

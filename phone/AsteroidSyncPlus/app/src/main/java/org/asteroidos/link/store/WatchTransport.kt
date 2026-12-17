@@ -16,6 +16,7 @@ import java.util.concurrent.atomic.AtomicInteger
 
 interface WatchTransport {
     val label: String
+    val isAlive: Boolean
     fun exec(command: String, timeoutMs: Int = 20_000): String
     fun pushFile(bytes: ByteArray, remotePath: String, onProgress: (Float) -> Unit = {})
     fun close()
@@ -32,6 +33,7 @@ class UsbAdbTransport(
 ) : WatchTransport {
 
     override val label: String = "USB (ADB)"
+    override val isAlive: Boolean get() = connection != null
 
     private var connection: UsbDeviceConnection? = null
     private var adbInterface: UsbInterface? = null
@@ -329,6 +331,7 @@ class WifiSshTransport(
 ) : WatchTransport {
 
     override val label: String = "Wi-Fi (SSH)"
+    override val isAlive: Boolean get() = session?.isConnected == true
     private var session: Session? = null
 
     fun connect() {
@@ -340,6 +343,8 @@ class WifiSshTransport(
             put("PreferredAuthentications", "password,keyboard-interactive,none")
         }
         s.setConfig(cfg)
+        s.serverAliveInterval = 5000
+        s.serverAliveCountMax = 2
         s.connect(8000)
         session = s
     }

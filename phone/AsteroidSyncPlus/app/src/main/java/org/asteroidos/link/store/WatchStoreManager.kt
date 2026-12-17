@@ -87,6 +87,7 @@ object WatchStoreManager {
 
     @Volatile
     private var transport: WatchTransport? = null
+    private var healthJob: Job? = null
 
     private fun update(transform: (WatchStoreUiState) -> WatchStoreUiState) {
         _state.value = transform(_state.value)
@@ -224,11 +225,36 @@ object WatchStoreManager {
                 ssh.connect()
                 transport = ssh
                 probeConnectedWatch(ssh)
+                startHealthMonitor()
                 LinkRepository.showToast("Watch connected via Wi-Fi (SSH)")
             } catch (e: Exception) {
                 Log.e(TAG, "Wi-Fi SSH connect failed", e)
                 disconnectInternal()
                 LinkRepository.showToast("SSH failed: ${e.message}")
+            }
+        }
+    }
+
+    fun onUsbDetached() {
+        if (transport is UsbAdbTransport) {
+            scope.launch {
+                disconnectInternal()
+                LinkRepository.showToast("USB watch unplugged")
+            }
+        }
+    }
+
+    private fun startHealthMonitor() {
+        healthJob?.cancel()
+        healthJob = scope.launch {
+            while (isActive) {
+                delay(5000)
+                val t = transport ?: break
+                if (!t.isAlive) {
+                    disconnectInternal()
+                    LinkRepository.showToast("Watch Wi-Fi disconnected")
+                    break
+                }
             }
         }
     }
@@ -241,6 +267,8 @@ object WatchStoreManager {
     }
 
     private fun disconnectInternal() {
+        healthJob?.cancel()
+        healthJob = null
         runCatching { transport?.close() }
         transport = null
         update {
