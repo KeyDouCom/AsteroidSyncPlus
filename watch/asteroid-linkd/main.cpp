@@ -203,9 +203,65 @@ public:
                 trustPairedDevices();
             });
         });
+
+        // Watch BlueZ Device1 Connected changes so abrupt BLE disconnects immediately clear notifying state
+        QDBusConnection::systemBus().connect(
+            QStringLiteral("org.bluez"),
+            QString(),
+            QStringLiteral("org.freedesktop.DBus.Properties"),
+            QStringLiteral("PropertiesChanged"),
+            this,
+            SLOT(onBluezPropertiesChanged(QString, QVariantMap, QStringList)));
+    }
+
+private slots:
+    void onBluezPropertiesChanged(const QString &iface, const QVariantMap &changed, const QStringList &) {
+        if (iface == QStringLiteral("org.bluez.Device1") &&
+            changed.contains(QStringLiteral("Connected")) &&
+            !changed.value(QStringLiteral("Connected")).toBool()) {
+            if (!hasConnectedBtDevice()) {
+                qInfo() << "[asteroid-linkd] BLE device disconnected — clearing notify state";
+                m_rxAdaptor->StopNotify();
+                failAllPendingHttp(503, "{\"error\":\"Phone disconnected\"}");
+            }
+        }
     }
 
 private:
+    bool hasConnectedBtDevice() {
+        QDBusInterface om(
+            QStringLiteral("org.bluez"),
+            QStringLiteral("/"),
+            QStringLiteral("org.freedesktop.DBus.ObjectManager"),
+            QDBusConnection::systemBus());
+        QDBusReply<ManagedObjectsMap> reply = om.call(QStringLiteral("GetManagedObjects"));
+        if (!reply.isValid()) return false;
+        const ManagedObjectsMap objs = reply.value();
+        for (auto it = objs.constBegin(); it != objs.constEnd(); ++it) {
+            if (!it.value().contains(QStringLiteral("org.bluez.Device1"))) continue;
+            if (it.value().value(QStringLiteral("org.bluez.Device1")).value(QStringLiteral("Connected")).toBool()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    bool isPhoneReallyConnected() {
+        if (!m_rxAdaptor->notifying()) return false;
+        if (!hasConnectedBtDevice()) {
+            m_rxAdaptor->StopNotify();
+            return false;
+        }
+        return true;
+    }
+
+    void failAllPendingHttp(int code, const QByteArray &body) {
+        const auto ids = m_pendingHttp.keys();
+        for (int id : ids) {
+            QPointer<QTcpSocket> sock = m_pendingHttp.take(id);
+            if (sock) writeHttpResponse(sock, code, QStringLiteral("application/json"), body);
+        }
+    }
     void registerWithBlueZ() {
         auto *gattMgr = new QDBusInterface(
             QStringLiteral("org.bluez"),
@@ -399,7 +455,7 @@ private:
 
         if (path == QStringLiteral("/status")) {
             QJsonObject st;
-            st.insert(QStringLiteral("connected"), m_rxAdaptor->notifying());
+            st.insert(QStringLiteral("connected"), isPhoneReallyConnected());
             st.insert(QStringLiteral("phone_battery"), m_phoneBattery);
             st.insert(QStringLiteral("charging"), m_phoneCharging);
             writeHttpResponse(sock, 200, QStringLiteral("application/json"),
@@ -416,7 +472,7 @@ private:
             writeHttpResponse(sock, 200, QStringLiteral("application/json"), "{\"ok\":true}");
         } else if (path == QStringLiteral("/proxy")) {
             const QString target = QUrlQuery(url).queryItemValue(QStringLiteral("url"), QUrl::FullyDecoded);
-            if (!m_rxAdaptor->notifying()) {
+            if (!isPhoneReallyConnected()) {
                 writeHttpResponse(sock, 503, QStringLiteral("application/json"), "{\"error\":\"Phone not connected\"}");
                 return;
             }

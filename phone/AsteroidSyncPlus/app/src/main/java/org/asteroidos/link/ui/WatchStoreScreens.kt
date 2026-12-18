@@ -515,7 +515,7 @@ fun WatchStoreHostScreen(
                                 )
                                 StoreHubSquareCard(
                                     title = "Plugins",
-                                    subtitle = "$plugCount helpers & UI",
+                                    subtitle = "$plugCount ${if (plugCount == 1) "helper" else "helpers"} & UI",
                                     icon = LucideIcons.Plug,
                                     modifier = Modifier.weight(1f),
                                     onClick = {
@@ -1012,7 +1012,30 @@ private fun ConnectTabContent(
             }
         }
 
-        Text("USB CABLE (ADB) • AUTO-CONNECTS", color = LinkColors.TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+        val connectCtx = LocalContext.current
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text("USB CABLE (ADB) • AUTO-CONNECTS", color = LinkColors.TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+            Box(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(LinkColors.AccentIndigo.copy(alpha = 0.18f))
+                    .border(1.dp, LinkColors.AccentSoft.copy(alpha = 0.40f), CircleShape)
+                    .clickable {
+                        runCatching {
+                            connectCtx.startActivity(
+                                Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/KeyDouCom/AsteroidSyncPlus/blob/main/docs/help/USB_ADB_STORE_GUIDE.md"))
+                            )
+                        }
+                    }
+                    .padding(horizontal = 8.dp, vertical = 2.dp)
+            ) {
+                Text("? Guide ↗", color = LinkColors.AccentText, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1186,17 +1209,18 @@ private fun StoreItemDetailView(
                 Box(
                     modifier = Modifier
                         .size(66.dp)
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(LinkColors.AccentIndigo.copy(alpha = 0.2f))
-                        .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(18.dp)),
+                        .clip(CircleShape)
+                        .background(LinkColors.AccentIndigo.copy(alpha = 0.18f))
+                        .border(1.5.dp, Color.White.copy(alpha = 0.16f), CircleShape)
+                        .padding(2.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    if (item.screenshots.isNotEmpty()) {
+                    if (item.displayIconUrl.isNotEmpty()) {
                         AsyncImage(
-                            model = item.screenshots.first(),
+                            model = item.displayIconUrl,
                             contentDescription = item.name,
                             contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(18.dp))
+                            modifier = Modifier.fillMaxSize().clip(CircleShape)
                         )
                     } else {
                         Icon(iconForStoreItem(item), null, tint = LinkColors.AccentSoft, modifier = Modifier.size(30.dp))
@@ -1206,7 +1230,8 @@ private fun StoreItemDetailView(
                     Text(item.name, color = LinkColors.TextPrimary, fontSize = 19.sp, fontWeight = FontWeight.Bold)
                     Text("by ${item.author}", color = LinkColors.AccentSoft, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
                     val catsDisplay = item.categoryList.joinToString(" • ") { it.replace("_", " ").replaceFirstChar { c -> c.uppercase() } }
-                    val statusLine = if (isInstalled) "$catsDisplay • Installed ($installedVer)" else catsDisplay
+                    val installedSuffix = if (installedVer.isNullOrBlank() || installedVer == "installed") "Installed" else "Installed ($installedVer)"
+                    val statusLine = if (isInstalled) "$catsDisplay • $installedSuffix" else catsDisplay
                     Text(
                         statusLine,
                         color = if (isInstalled) LinkColors.Emerald else LinkColors.TextSecondary,
@@ -1732,12 +1757,13 @@ private fun StoreItemListCard(item: StoreItem, connected: Boolean, installedVers
                 .size(46.dp)
                 .clip(CircleShape)
                 .background(LinkColors.AccentIndigo.copy(alpha = 0.18f))
-                .border(1.5.dp, Color.White.copy(alpha = 0.14f), CircleShape),
+                .border(1.5.dp, Color.White.copy(alpha = 0.14f), CircleShape)
+                .padding(2.dp),
             contentAlignment = Alignment.Center
         ) {
-            if (item.screenshots.isNotEmpty()) {
+            if (item.displayIconUrl.isNotEmpty()) {
                 AsyncImage(
-                    model = item.screenshots.first(),
+                    model = item.displayIconUrl,
                     contentDescription = item.name,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize().clip(CircleShape)

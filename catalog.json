@@ -9,16 +9,16 @@
       "author": "KeyDouCom",
       "license": "GPL-3.0",
       "source_url": "https://github.com/KeyDouCom/AsteroidSyncPlus",
-      "version": "v1.3.4",
-      "size_kb": 538,
+      "version": "v1.5.0",
+      "size_kb": 41,
       "requires_bridge": false,
       "description": "Lightweight drop-in background service running strictly in user space (~/.local/bin). Unlocks BLE HTTP Data Proxy (watch Wi-Fi stays off all day), Remote Phone Input (passwords/API keys), and Phone Link with zero AsteroidOS system modifications.",
-      "changelog": "Auto re-registers the 0000a071 BLE Bridge GATT service whenever bluetoothd restarts on the watch.",
+      "changelog": "Instant BlueZ Device1.Connected disconnect detection (eliminates stale connected state on abrupt disconnects) + auto re-register on bluetoothd restart.",
       "screenshots": [],
       "arch": {
         "armv7l": {
-          "url": "https://github.com/KeyDouCom/AsteroidSyncPlus/releases/download/v1.3.4/asteroid-linkd-armv7.tar.gz",
-          "sha256": "e0c2c8d920ec68f135ee8da7fe8af6930a05811d8efdaec8ef30c3b09b261716"
+          "url": "https://github.com/KeyDouCom/AsteroidSyncPlus/releases/download/v1.5.0/asteroid-linkd-armv7.tar.gz",
+          "sha256": "f999a86b589d3b9f866140e362873973278991974458334fcaa1b9d324bf7da3"
         }
       },
       "install": {
@@ -79,6 +79,22 @@
     {
       "id": "asteroid-wifi",
       "manifest_url": "https://raw.githubusercontent.com/KeyDouCom/asteroid-wifi/main/asteroid-app.json"
+    },
+    {
+      "id": "asteroid-football",
+      "manifest_url": "https://raw.githubusercontent.com/KeyDouCom/asteroid-pitchside/main/asteroid-app.json"
+    },
+    {
+      "id": "asteroid-simpleweather",
+      "manifest_url": "https://raw.githubusercontent.com/KeyDouCom/asteroid-simpleweather/main/asteroid-app.json"
+    },
+    {
+      "id": "asteroid-power",
+      "manifest_url": "https://raw.githubusercontent.com/KeyDouCom/asteroid-power/main/asteroid-app.json"
+    },
+    {
+      "id": "watchface-pipboy",
+      "manifest_url": "https://raw.githubusercontent.com/KeyDouCom/asteroid-watchface-pipboy/main/asteroid-app.json"
     }
   ]
 }

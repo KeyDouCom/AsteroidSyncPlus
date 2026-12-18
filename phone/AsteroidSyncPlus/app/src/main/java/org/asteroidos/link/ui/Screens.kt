@@ -151,7 +151,12 @@ fun OnboardScreen(
                 letterSpacing = 1.sp
             )
             PermissionCheckRow("Nearby Devices (BLE)", btGranted, onRequestBt)
-            PermissionCheckRow("Notification Access", notifGranted, onOpenNotifAccess)
+            PermissionCheckRow(
+                label = "Notification Access",
+                granted = notifGranted,
+                onFix = onOpenNotifAccess,
+                helpUrl = "https://github.com/KeyDouCom/AsteroidSyncPlus/blob/main/docs/help/NOTIFICATION_ACCESS_GUIDE.md"
+            )
             PermissionCheckRow("Background Battery", batteryIgnored, onRequestBattery)
         }
 
@@ -245,7 +250,13 @@ fun OnboardScreen(
 }
 
 @Composable
-private fun PermissionCheckRow(label: String, granted: Boolean, onFix: () -> Unit) {
+private fun PermissionCheckRow(
+    label: String,
+    granted: Boolean,
+    onFix: () -> Unit,
+    helpUrl: String? = null
+) {
+    val context = LocalContext.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -253,7 +264,29 @@ private fun PermissionCheckRow(label: String, granted: Boolean, onFix: () -> Uni
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Text(label, color = Color.White.copy(alpha = 0.88f), fontSize = 13.sp)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.weight(1f)
+        ) {
+            Text(label, color = Color.White.copy(alpha = 0.88f), fontSize = 13.sp)
+            if (helpUrl != null && !granted) {
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(LinkColors.AccentIndigo.copy(alpha = 0.18f))
+                        .border(1.dp, LinkColors.AccentSoft.copy(alpha = 0.40f), CircleShape)
+                        .clickable {
+                            runCatching {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(helpUrl)))
+                            }
+                        }
+                        .padding(horizontal = 8.dp, vertical = 2.dp)
+                ) {
+                    Text("? Help ↗", color = LinkColors.AccentText, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
         if (granted) {
             Icon(LucideIcons.Check, "Granted", tint = LinkColors.Emerald, modifier = Modifier.size(18.dp))
         } else {
@@ -1238,7 +1271,12 @@ fun SettingsScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             PermissionCheckRow("Nearby Devices (BLE)", btGranted, onRequestBt)
-            PermissionCheckRow("Notification Access", notifGranted, onOpenNotifAccess)
+            PermissionCheckRow(
+                label = "Notification Access",
+                granted = notifGranted,
+                onFix = onOpenNotifAccess,
+                helpUrl = "https://github.com/KeyDouCom/AsteroidSyncPlus/blob/main/docs/help/NOTIFICATION_ACCESS_GUIDE.md"
+            )
             PermissionCheckRow("Background Battery", batteryIgnored, onRequestBattery)
             PermissionCheckRow("Do Not Disturb Access", dndGranted, onOpenDndAccess)
         }
@@ -1269,9 +1307,9 @@ fun SettingsScreen(
 
         ActionRow(
             title = "About AsteroidSync+",
-            subtitle = "v1.4.0 • ${settings.watchModel} • MTU ${runtime.negotiatedMtu}",
+            subtitle = "v1.5.0 • ${settings.watchModel} • MTU ${runtime.negotiatedMtu}",
             onClick = {
-                LinkRepository.showToast("${settings.watchModel} • AsteroidSync+ v1.4.0")
+                LinkRepository.showToast("${settings.watchModel} • AsteroidSync+ v1.5.0")
             }
         )
 

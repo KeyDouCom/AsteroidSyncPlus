@@ -49,10 +49,14 @@ data class StoreItem(
     val requiresBridge: Boolean,
     val description: String,
     val changelog: String,
+    val icon: String = "",
     val screenshots: List<String>,
     val arch: Map<String, StoreArtifact>,
     val install: StoreInstallSpec
 ) {
+    val displayIconUrl: String
+        get() = icon.ifBlank { screenshots.firstOrNull().orEmpty() }
+
     val categoryList: List<String>
         get() = category.split(",").map { it.trim().lowercase() }.filter { it.isNotEmpty() }
 
@@ -506,7 +510,8 @@ object WatchStoreManager {
                 }
                 for (f in item.install.files) {
                     val dest = f.dest.replace("'", "'\\''")
-                    sb.append("rm -f '$dest'; ")
+                    // Support removing both single files and app/watchface asset directories safely
+                    sb.append("if [ -d '$dest' ]; then rm -rf '$dest'; else rm -f '$dest'; fi; ")
                 }
                 if (item.install.systemdUserService.isNotBlank()) {
                     sb.append("su - ceres -c 'export XDG_RUNTIME_DIR=/run/user/1000; systemctl --user daemon-reload' 2>/dev/null || true; ")
@@ -556,9 +561,9 @@ object WatchStoreManager {
             val dest = f.dest.replace("'", "'\\''")
             val parent = dest.substringBeforeLast('/', "/tmp")
             val srcPath = if (isTarGz) "$stageDir/${f.src}" else remoteTmp
-            sb.append("mkdir -p '$parent' && cp '$srcPath' '$dest' && chmod ${f.chmod} '$dest' && ")
+            sb.append("if [ -d '$srcPath' ]; then rm -rf '$dest' && mkdir -p '$dest' && cp -r '$srcPath'/. '$dest'/; else mkdir -p '$parent' && cp '$srcPath' '$dest' && chmod ${f.chmod} '$dest'; fi && ")
             if (dest.startsWith("/home/ceres/")) {
-                sb.append("chown ceres:ceres '$dest' && ")
+                sb.append("chown -R ceres:ceres '$dest' && ")
             }
         }
         sb.append("rm -rf '$stageDir' '$remoteTmp'")
@@ -659,6 +664,7 @@ object WatchStoreManager {
         } else {
             o.optString("category", "tools")
         }
+        val parsedIcon = o.optString("icon", "").trim().takeIf { it.isNotEmpty() && isSafeGitHubUrl(it) } ?: ""
         return StoreItem(
             id = o.getString("id"),
             type = o.optString("type", "app"),
@@ -672,6 +678,7 @@ object WatchStoreManager {
             requiresBridge = o.optBoolean("requires_bridge", false),
             description = o.optString("description", ""),
             changelog = o.optString("changelog", ""),
+            icon = parsedIcon,
             screenshots = shots,
             arch = archMap,
             install = StoreInstallSpec(
@@ -698,6 +705,7 @@ object WatchStoreManager {
                 .put("requires_bridge", it.requiresBridge)
                 .put("description", it.description)
                 .put("changelog", it.changelog)
+                .put("icon", it.icon)
             val sArr = JSONArray()
             it.screenshots.forEach { s -> sArr.put(s) }
             o.put("screenshots", sArr)

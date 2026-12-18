@@ -26,8 +26,13 @@
   </tr>
   <tr>
     <td align="center"><img src="docs/screenshots/watch-tools.png" width="240" alt="Watch Tools"/><br/><sub><b>Watch Tools</b></sub></td>
+    <td align="center"><img src="docs/screenshots/store-hub.png" width="240" alt="Watch Store"/><br/><sub><b>Watch Store (USB & Wi-Fi)</b></sub></td>
+    <td align="center"><img src="docs/screenshots/store-app-detail.png" width="240" alt="Watch Store App Detail"/><br/><sub><b>1-Tap Watch App Installer</b></sub></td>
+  </tr>
+  <tr>
     <td align="center"><img src="docs/screenshots/settings.png" width="240" alt="Settings"/><br/><sub><b>Settings & Permissions</b></sub></td>
     <td align="center"><img src="docs/screenshots/connect.png" width="240" alt="Connect to Watch"/><br/><sub><b>AsteroidOS Watch Discovery</b></sub></td>
+    <td align="center"></td>
   </tr>
 </table>
 
@@ -63,6 +68,11 @@
   - **Per-App Privacy Mode** (`Full` → `Private` → `Off`) — hide message previews for sensitive apps while still getting alerted
   - Live app search filter, bulk `All Full / All Private / All Off` controls with confirmation, Quick Replies, and Notification History
 - **Full Stock Sync:** Auto Time Sync, Open-Meteo Weather Sync (no API key required), Media Controls, Incoming Call Alerts, Silence Phone on Connect, Find My Watch, and BLE Watch Screenshots saved directly to your phone's Gallery.
+- **Built-in Watch Store (USB-C ADB & Wi-Fi SSH):** Browse, install, update, and cleanly remove AsteroidOS watchfaces, watch apps, and plugins straight from your Android phone — **no PC required**! Includes automatic Watch App Backup & 1-tap Restore, SHA-256 verification, and community self-updating manifests ([submit your app](docs/STORE_SUBMISSION.md)).
+
+### Help Guides
+- [Enabling Notification Access on Android 13–15+ (Restricted Settings Guide)](docs/help/NOTIFICATION_ACCESS_GUIDE.md)
+- [Connecting Your Watch to the Watch Store via USB Cable (ADB Mode)](docs/help/USB_ADB_STORE_GUIDE.md)
 
 ### Unlocked With Optional Watch Helper (`asteroid-linkd`)
 Installing the tiny drop-in `asteroid-linkd` user daemon on your watch (zero AsteroidOS system files modified!) unlocks:
