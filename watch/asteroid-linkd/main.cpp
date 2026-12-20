@@ -117,6 +117,7 @@ public:
     QDBusObjectPath service() const { return QDBusObjectPath(SVC_PATH); }
     QStringList flags() const { return {QStringLiteral("notify"), QStringLiteral("read")}; }
     bool notifying() const { return m_notifying; }
+    bool everSubscribed() const { return m_everSubscribed; }
     QByteArray value() const { return m_lastValue; }
 
     void sendChunk(const QByteArray &chunk) {
@@ -138,9 +139,12 @@ signals:
 public slots:
     QByteArray ReadValue(const QVariantMap &) { return m_lastValue; }
     void StartNotify() {
-        m_notifying = true;
-        qInfo() << "[asteroid-linkd] Phone subscribed to BLE Bridge RX";
-        emit subscribed();
+        m_everSubscribed = true;
+        if (!m_notifying) {
+            m_notifying = true;
+            qInfo() << "[asteroid-linkd] Phone subscribed to BLE Bridge RX";
+            emit subscribed();
+        }
     }
     void StopNotify() {
         m_notifying = false;
@@ -149,6 +153,7 @@ public slots:
 
 private:
     bool m_notifying = false;
+    bool m_everSubscribed = false;
     QByteArray m_lastValue;
 };
 
@@ -217,12 +222,18 @@ public:
 private slots:
     void onBluezPropertiesChanged(const QString &iface, const QVariantMap &changed, const QStringList &) {
         if (iface == QStringLiteral("org.bluez.Device1") &&
-            changed.contains(QStringLiteral("Connected")) &&
-            !changed.value(QStringLiteral("Connected")).toBool()) {
-            if (!hasConnectedBtDevice()) {
-                qInfo() << "[asteroid-linkd] BLE device disconnected — clearing notify state";
-                m_rxAdaptor->StopNotify();
-                failAllPendingHttp(503, "{\"error\":\"Phone disconnected\"}");
+            changed.contains(QStringLiteral("Connected"))) {
+            const bool nowConnected = changed.value(QStringLiteral("Connected")).toBool();
+            if (!nowConnected) {
+                if (!hasConnectedBtDevice()) {
+                    qInfo() << "[asteroid-linkd] BLE device disconnected — clearing notify state";
+                    m_rxAdaptor->StopNotify();
+                    failAllPendingHttp(503, "{\"error\":\"Phone disconnected\"}");
+                }
+            } else if (m_rxAdaptor->everSubscribed() && !m_rxAdaptor->notifying()) {
+                // BlueZ persists CCCD subscriptions for bonded devices and does not always re-fire StartNotify on reconnect
+                qInfo() << "[asteroid-linkd] Bonded BLE device reconnected — restoring notify state";
+                m_rxAdaptor->StartNotify();
             }
         }
     }
@@ -341,6 +352,11 @@ private:
     }
 
     void onTxChunk(const QByteArray &chunk) {
+        // Receiving any packet on our custom 0000a071 bridge characteristic proves AsteroidSync+ is live
+        if (!m_rxAdaptor->notifying()) {
+            qInfo() << "[asteroid-linkd] Received bridge TX packet — restoring notify state";
+            m_rxAdaptor->StartNotify();
+        }
         m_rxBuf.append(chunk);
         while (true) {
             if (m_expectedLen < 0) {
@@ -493,7 +509,7 @@ private:
                 if (s) writeHttpResponse(s, 504, QStringLiteral("application/json"), "{\"error\":\"BLE proxy timeout\"}");
             });
         } else if (path == QStringLiteral("/input")) {
-            if (!m_rxAdaptor->notifying()) {
+            if (!isPhoneReallyConnected()) {
                 writeHttpResponse(sock, 503, QStringLiteral("application/json"), "{\"error\":\"Phone not connected\"}");
                 return;
             }

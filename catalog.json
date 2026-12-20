@@ -9,16 +9,16 @@
       "author": "KeyDouCom",
       "license": "GPL-3.0",
       "source_url": "https://github.com/KeyDouCom/AsteroidSyncPlus",
-      "version": "v1.5.0",
+      "version": "v1.5.1",
       "size_kb": 41,
       "requires_bridge": false,
       "description": "Lightweight drop-in background service running strictly in user space (~/.local/bin). Unlocks BLE HTTP Data Proxy (watch Wi-Fi stays off all day), Remote Phone Input (passwords/API keys), and Phone Link with zero AsteroidOS system modifications.",
-      "changelog": "Instant BlueZ Device1.Connected disconnect detection (eliminates stale connected state on abrupt disconnects) + auto re-register on bluetoothd restart.",
+      "changelog": "Fixed BLE Bridge notify state staying false when a bonded phone reconnects without BlueZ re-firing StartNotify (restores state on TX packets & Device1.Connected).",
       "screenshots": [],
       "arch": {
         "armv7l": {
-          "url": "https://github.com/KeyDouCom/AsteroidSyncPlus/releases/download/v1.5.0/asteroid-linkd-armv7.tar.gz",
-          "sha256": "f999a86b589d3b9f866140e362873973278991974458334fcaa1b9d324bf7da3"
+          "url": "https://github.com/KeyDouCom/AsteroidSyncPlus/releases/download/v1.5.1/asteroid-linkd-armv7.tar.gz",
+          "sha256": "b87c1be80d10b28dbde4f81a4fe50947e6f8f1e0739588316fdc59e5127e8024"
         }
       },
       "install": {
